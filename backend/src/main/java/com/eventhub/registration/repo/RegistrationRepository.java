@@ -41,6 +41,8 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
 
     long countByEventIdAndStatus(Long eventId, RegistrationStatus status);
 
+    long countByStatus(RegistrationStatus status);
+
     Page<Registration> findByUserIdAndStatusIn(Long userId, Collection<RegistrationStatus> statuses, Pageable pageable);
 
     Page<Registration> findByUserId(Long userId, Pageable pageable);
