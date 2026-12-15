@@ -37,4 +37,15 @@ public class ConsoleEmailService implements EmailService {
     public void sendRegistrationCancelled(String recipientEmail, String registrationCode, String eventTitle) {
         log.info("[DEV-EMAIL] EM-cancel → {} | code={} | event={}", recipientEmail, registrationCode, eventTitle);
     }
+
+    @Override
+    public void sendPaymentConfirmed(String recipientEmail, String registrationCode, String eventTitle) {
+        log.info("[DEV-EMAIL] EM-03 PaymentConfirmed → {} | code={} | event={}", recipientEmail, registrationCode, eventTitle);
+    }
+
+    @Override
+    public void sendRefundCompleted(String recipientEmail, String registrationCode, String eventTitle, long refundAmount) {
+        log.info("[DEV-EMAIL] EM-10 Refund → {} | code={} | event={} | refund={}",
+                recipientEmail, registrationCode, eventTitle, refundAmount);
+    }
 }

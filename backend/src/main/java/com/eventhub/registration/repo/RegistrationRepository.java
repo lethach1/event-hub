@@ -49,4 +49,16 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
               AND status IN ('PENDING_PAYMENT','CONFIRMED','CHECKED_IN')
             """, nativeQuery = true)
     long countSeatsUsed(@Param("eventId") Long eventId);
+
+    @Query("""
+            SELECT r FROM Registration r
+            WHERE r.status = :status
+              AND (:q IS NULL OR :q = ''
+                   OR LOWER(r.code) LIKE LOWER(CONCAT(:q, '%'))
+                   OR LOWER(r.user.email) LIKE LOWER(CONCAT(:q, '%'))
+                   OR r.user.phone LIKE CONCAT(:q, '%'))
+            """)
+    Page<Registration> searchByStatus(@Param("status") RegistrationStatus status,
+                                      @Param("q") String q,
+                                      Pageable pageable);
 }

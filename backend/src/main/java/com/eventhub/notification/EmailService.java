@@ -11,4 +11,8 @@ public interface EmailService {
     void sendRegistrationWaitlisted(String recipientEmail, String registrationCode, String eventTitle);
 
     void sendRegistrationCancelled(String recipientEmail, String registrationCode, String eventTitle);
+
+    void sendPaymentConfirmed(String recipientEmail, String registrationCode, String eventTitle);
+
+    void sendRefundCompleted(String recipientEmail, String registrationCode, String eventTitle, long refundAmount);
 }
