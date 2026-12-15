@@ -1,0 +1,18 @@
+package com.eventhub.category.dto;
+
+import jakarta.validation.constraints.Size;
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
+public class CategoryUpdateDTO {
+
+    @Size(max = 100, message = "Tên danh mục tối đa 100 ký tự")
+    private String name;
+
+    @Size(max = 255, message = "Mô tả tối đa 255 ký tự")
+    private String description;
+
+    private Boolean isVisible;
+}

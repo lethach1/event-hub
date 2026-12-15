@@ -1,0 +1,17 @@
+package com.eventhub.common.audit;
+
+public enum AuditAction {
+    CONFIRM_PAYMENT,
+    CREATE_PAYOUT,
+    CANCEL_EVENT,
+    CHECK_IN,
+    CANCEL_REGISTRATION,
+    UNBLOCK_REGISTRATION,
+    PUBLISH_EVENT,
+    HIDE_EVENT,
+    CREATE_CATEGORY,
+    UPDATE_CATEGORY,
+    DELETE_CATEGORY,
+    CREATE_USER,
+    UPDATE_USER_ACTIVE
+}
