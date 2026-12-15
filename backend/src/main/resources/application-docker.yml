@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://mysql:3306/eventhub?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&characterEncoding=UTF-8}
+    username: ${SPRING_DATASOURCE_USERNAME:${MYSQL_USER:eventhub}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${MYSQL_PASSWORD:eventhub}}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+app:
+  jwt:
+    secret: ${APP_JWT_SECRET:eventhub-dev-secret-change-me-must-be-at-least-256-bits-long!!}
+  cors:
+    origins: ${APP_CORS_ORIGINS:http://localhost:5173}
+  upload:
+    dir: ${APP_UPLOAD_DIR:/app/uploads}
