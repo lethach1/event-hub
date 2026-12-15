@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -69,4 +70,37 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
     Page<Registration> searchByStatus(@Param("status") RegistrationStatus status,
                                       @Param("q") String q,
                                       Pageable pageable);
+
+    @Query("""
+            SELECT r FROM Registration r
+            WHERE r.status = com.eventhub.registration.entity.RegistrationStatus.PENDING_PAYMENT
+              AND r.holdExpiresAt IS NOT NULL AND r.holdExpiresAt < :now
+            """)
+    List<Registration> findExpiredHolds(@Param("now") Instant now);
+
+    @Query("""
+            SELECT r FROM Registration r
+            WHERE r.event.id = :eventId
+              AND r.status = com.eventhub.registration.entity.RegistrationStatus.CONFIRMED
+            """)
+    List<Registration> findConfirmedByEventId(@Param("eventId") Long eventId);
+
+    @Query("""
+            SELECT DISTINCT r.event.id FROM Registration r
+            WHERE r.status = com.eventhub.registration.entity.RegistrationStatus.WAITLISTED
+            """)
+    List<Long> findEventIdsWithWaitlist();
+
+    Page<Registration> findByEventId(Long eventId, Pageable pageable);
+
+    List<Registration> findByEventIdAndStatusIn(Long eventId, Collection<RegistrationStatus> statuses);
+
+    @Query("""
+            SELECT r FROM Registration r
+            JOIN r.event e
+            WHERE r.status = com.eventhub.registration.entity.RegistrationStatus.CONFIRMED
+              AND e.reminderEnabled = TRUE
+              AND e.status IN (com.eventhub.event.entity.EventStatus.PUBLISHED, com.eventhub.event.entity.EventStatus.ONGOING)
+            """)
+    List<Registration> findConfirmedForReminder();
 }

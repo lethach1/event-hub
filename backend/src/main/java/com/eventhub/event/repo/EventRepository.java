@@ -28,6 +28,12 @@ public interface EventRepository extends JpaRepository<Event, Long>, JpaSpecific
 
     Page<Event> findByStatusIn(Collection<EventStatus> statuses, Pageable pageable);
 
+    List<Event> findByStatusAndStartAtLessThanEqual(EventStatus status, Instant startAt);
+
+    List<Event> findByStatusAndEndAtLessThanEqual(EventStatus status, Instant endAt);
+
+    List<Event> findByStatus(EventStatus status);
+
     @Query(value = """
             SELECT COUNT(*) FROM registrations
             WHERE event_id = :eventId

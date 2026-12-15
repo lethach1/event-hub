@@ -15,4 +15,8 @@ public interface EmailService {
     void sendPaymentConfirmed(String recipientEmail, String registrationCode, String eventTitle);
 
     void sendRefundCompleted(String recipientEmail, String registrationCode, String eventTitle, long refundAmount);
+
+    void sendEventReminder(String recipientEmail, String registrationCode, String eventTitle, String mark);
+
+    void sendNoShowPenalty(String recipientEmail, String registrationCode, String eventTitle, int reputationPoint);
 }

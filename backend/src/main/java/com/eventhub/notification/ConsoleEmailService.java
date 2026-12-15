@@ -48,4 +48,16 @@ public class ConsoleEmailService implements EmailService {
         log.info("[DEV-EMAIL] EM-10 Refund → {} | code={} | event={} | refund={}",
                 recipientEmail, registrationCode, eventTitle, refundAmount);
     }
+
+    @Override
+    public void sendEventReminder(String recipientEmail, String registrationCode, String eventTitle, String mark) {
+        log.info("[DEV-EMAIL] EM-05 Reminder {} → {} | code={} | event={}",
+                mark, recipientEmail, registrationCode, eventTitle);
+    }
+
+    @Override
+    public void sendNoShowPenalty(String recipientEmail, String registrationCode, String eventTitle, int reputationPoint) {
+        log.info("[DEV-EMAIL] EM-11 NoShow → {} | code={} | event={} | reputation={}",
+                recipientEmail, registrationCode, eventTitle, reputationPoint);
+    }
 }
