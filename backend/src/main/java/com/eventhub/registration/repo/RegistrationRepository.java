@@ -32,6 +32,14 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
     @Query("SELECT r FROM Registration r WHERE r.id = :id")
     Optional<Registration> findByIdForUpdate(@Param("id") Long id);
 
+    Optional<Registration> findByQrToken(String qrToken);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Registration r WHERE r.qrToken = :qrToken")
+    Optional<Registration> findByQrTokenForUpdate(@Param("qrToken") String qrToken);
+
+    long countByEventIdAndStatus(Long eventId, RegistrationStatus status);
+
     Page<Registration> findByUserIdAndStatusIn(Long userId, Collection<RegistrationStatus> statuses, Pageable pageable);
 
     Page<Registration> findByUserId(Long userId, Pageable pageable);
