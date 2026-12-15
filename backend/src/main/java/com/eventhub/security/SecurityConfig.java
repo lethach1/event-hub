@@ -62,6 +62,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/cashier/**").hasRole("CASHIER")
                         .requestMatchers("/api/v1/checkin/**").hasAnyRole("CHECKIN", "ADMIN")
+                        .requestMatchers("/api/v1/my/**").hasRole("ATTENDEE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/events/*/registrations").hasRole("ATTENDEE")
                         .requestMatchers("/files/**").permitAll()
                         .anyRequest().authenticated())
                 .authenticationProvider(authenticationProvider())

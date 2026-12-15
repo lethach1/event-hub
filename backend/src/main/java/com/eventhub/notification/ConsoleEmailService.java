@@ -17,4 +17,24 @@ public class ConsoleEmailService implements EmailService {
     public void sendPasswordReset(String recipientEmail, String rawToken) {
         log.info("[DEV-EMAIL] EM-forgot → {} | reset token (dùng 1 lần, 60 phút): {}", recipientEmail, rawToken);
     }
+
+    @Override
+    public void sendRegistrationConfirmed(String recipientEmail, String registrationCode, String eventTitle) {
+        log.info("[DEV-EMAIL] EM-01 Confirmed → {} | code={} | event={}", recipientEmail, registrationCode, eventTitle);
+    }
+
+    @Override
+    public void sendRegistrationPendingPayment(String recipientEmail, String registrationCode, String eventTitle) {
+        log.info("[DEV-EMAIL] EM-02 PendingPayment → {} | code={} | event={}", recipientEmail, registrationCode, eventTitle);
+    }
+
+    @Override
+    public void sendRegistrationWaitlisted(String recipientEmail, String registrationCode, String eventTitle) {
+        log.info("[DEV-EMAIL] EM-04 Waitlisted → {} | code={} | event={}", recipientEmail, registrationCode, eventTitle);
+    }
+
+    @Override
+    public void sendRegistrationCancelled(String recipientEmail, String registrationCode, String eventTitle) {
+        log.info("[DEV-EMAIL] EM-cancel → {} | code={} | event={}", recipientEmail, registrationCode, eventTitle);
+    }
 }
