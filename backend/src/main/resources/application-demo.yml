@@ -1,0 +1,23 @@
+# Profile demo — không chứa secret thật. Chạy: --spring.profiles.active=demo
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/eventhub?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&characterEncoding=UTF-8
+    username: root
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+app:
+  jwt:
+    secret: eventhub-demo-secret-change-me-must-be-at-least-256-bits-long!!
+    expiration-ms: 86400000
+  cors:
+    origins:
+      - http://localhost:5173
+  upload:
+    dir: uploads
+
+logging:
+  level:
+    com.eventhub: info
