@@ -86,14 +86,30 @@ export function AppLayout() {
           }}
         >
           <Dropdown
+            trigger={['click']}
             menu={{
               items: [
-                { key: 'profile', icon: <ProfileOutlined />, label: 'Hồ sơ', onClick: () => navigate('/ho-so') },
-                { key: 'logout', icon: <LogoutOutlined />, label: 'Đăng xuất', onClick: () => { logout(); navigate('/dang-nhap') } },
+                {
+                  key: 'profile',
+                  icon: <ProfileOutlined />,
+                  label: 'Hồ sơ',
+                  onClick: () => navigate('/ho-so'),
+                },
+                {
+                  key: 'logout',
+                  icon: <LogoutOutlined />,
+                  label: 'Đăng xuất',
+                  onClick: () => {
+                    logout()
+                    navigate('/dang-nhap')
+                  },
+                },
               ],
             }}
           >
-            <SpaceUser name={user!.fullName} role={role} />
+            <span style={{ display: 'inline-flex', cursor: 'pointer' }}>
+              <SpaceUser name={user!.fullName} role={role} />
+            </span>
           </Dropdown>
         </Header>
         <Content style={{ margin: 24 }}>

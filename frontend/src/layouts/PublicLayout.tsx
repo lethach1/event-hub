@@ -35,21 +35,29 @@ export function PublicLayout() {
           </Link>
           {isAuthenticated ? (
             <Dropdown
+              trigger={['click']}
               menu={{
                 items: [
-                  { key: 'profile', label: <Link to="/ho-so">Hồ sơ</Link> },
+                  { key: 'profile', label: 'Hồ sơ', onClick: () => navigate('/ho-so') },
                   ...(user?.role === 'ATTENDEE'
-                    ? [{ key: 'tickets', label: <Link to="/ve-cua-toi">Vé của tôi</Link> }]
+                    ? [{ key: 'tickets', label: 'Vé của tôi', onClick: () => navigate('/ve-cua-toi') }]
                     : []),
                   { type: 'divider' as const },
-                  { key: 'logout', label: 'Đăng xuất', onClick: () => logout() },
+                  {
+                    key: 'logout',
+                    label: 'Đăng xuất',
+                    onClick: () => {
+                      logout()
+                      navigate('/dang-nhap')
+                    },
+                  },
                 ],
               }}
             >
-              <Space style={{ cursor: 'pointer', color: '#fff' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: '#fff' }}>
                 <Avatar size="small">{user?.fullName?.[0]}</Avatar>
                 <span>{user?.fullName}</span>
-              </Space>
+              </span>
             </Dropdown>
           ) : (
             <>
