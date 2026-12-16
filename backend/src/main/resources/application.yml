@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: event-hub
+  profiles:
+    # application-local.yml (gitignored) trỏ TiDB Cloud; đổi SPRING_PROFILES_ACTIVE=docker khi dùng Compose
+    active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:
     url: jdbc:mysql://localhost:3306/eventhub?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&characterEncoding=UTF-8
     username: root
@@ -45,7 +48,15 @@ app:
     origins:
       - http://localhost:5173
   upload:
+    # local = disk under app.upload.dir; b2 = Backblaze B2 (S3-compatible)
+    provider: ${APP_UPLOAD_PROVIDER:local}
     dir: uploads
+    b2:
+      endpoint: ${B2_ENDPOINT:}
+      region: ${B2_REGION:}
+      bucket: ${B2_BUCKET:}
+      key-id: ${B2_KEY_ID:}
+      application-key: ${B2_APPLICATION_KEY:}
 
 springdoc:
   api-docs:

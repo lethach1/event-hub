@@ -178,7 +178,7 @@ export function AdminEventFormPage() {
                 </span>
               ),
               children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
+                <Card variant="borderless" styles={{ body: { paddingTop: 8 } }}>
                   <Row gutter={[24, 8]}>
                     <Col xs={24} lg={16}>
                       <Form.Item name="title" label="Tiêu đề" rules={[{ required: true, max: 200 }]}>
@@ -277,7 +277,7 @@ export function AdminEventFormPage() {
                 </span>
               ),
               children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
+                <Card variant="borderless" styles={{ body: { paddingTop: 8 } }}>
                   <Typography.Paragraph type="secondary">
                     Thời gian diễn ra và cửa sổ mở/đóng đăng ký.
                   </Typography.Paragraph>
@@ -327,7 +327,7 @@ export function AdminEventFormPage() {
                 </span>
               ),
               children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
+                <Card variant="borderless" styles={{ body: { paddingTop: 8 } }}>
                   <Row gutter={[24, 8]}>
                     <Col xs={24} md={8}>
                       <Form.Item name="ticketPrice" label="Giá vé (đ)" rules={[{ required: true }]}>
@@ -364,7 +364,7 @@ export function AdminEventFormPage() {
                 </span>
               ),
               children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
+                <Card variant="borderless" styles={{ body: { paddingTop: 8 } }}>
                   <Row gutter={[24, 16]}>
                     <Col xs={24} md={12}>
                       <Card size="small" title="Đăng ký & hủy" type="inner">

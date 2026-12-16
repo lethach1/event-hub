@@ -129,6 +129,7 @@ event-hub/
 
 ## Tài liệu thêm
 
+- [docs/USERFLOW.md](docs/USERFLOW.md) — userflow theo role & luồng hệ thống  
 - [docs/PLAN-DB.md](docs/PLAN-DB.md) — mô hình dữ liệu  
 - [docs/PLAN-BE.md](docs/PLAN-BE.md) — API & sprint BE  
 - [docs/PLAN-FE.md](docs/PLAN-FE.md) — màn hình & sprint FE  
