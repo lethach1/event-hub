@@ -1,10 +1,15 @@
 import { apiGet, apiPost } from './http'
 import type { PageResponse } from '../types/api'
-import type { Feedback, FeedbackPayload, RegistrationDetail, RegistrationListItem } from '../types/registration'
-import type { RegistrationStatus } from '../types/enums'
+import type {
+  Feedback,
+  FeedbackPayload,
+  RegistrationDetail,
+  RegistrationGroup,
+  RegistrationListItem,
+} from '../types/registration'
 
 export const registrationsApi = {
-  myList: (params?: { status?: RegistrationStatus; page?: number; size?: number }) =>
+  myList: (params?: { group?: RegistrationGroup; page?: number; size?: number }) =>
     apiGet<PageResponse<RegistrationListItem>>('/my/registrations', { params }),
   myDetail: (code: string) => apiGet<RegistrationDetail>(`/my/registrations/${code}`),
   cancel: (code: string, reason?: string) =>

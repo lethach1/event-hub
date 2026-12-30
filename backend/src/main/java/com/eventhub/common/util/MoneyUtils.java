@@ -1,15 +1,17 @@
 package com.eventhub.common.util;
 
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+
 public final class MoneyUtils {
 
     private MoneyUtils() {
     }
 
-    public static boolean isNonNegative(long amountVnd) {
-        return amountVnd >= 0;
-    }
-
-    public static long refundAmount(long amountReceived, long penaltyAmount) {
-        return amountReceived - penaltyAmount;
+    /** 150000 → "150.000đ" (NFR-06). */
+    public static String format(long amountVnd) {
+        DecimalFormatSymbols symbols = new DecimalFormatSymbols();
+        symbols.setGroupingSeparator('.');
+        return new DecimalFormat("#,##0", symbols).format(amountVnd) + "đ";
     }
 }

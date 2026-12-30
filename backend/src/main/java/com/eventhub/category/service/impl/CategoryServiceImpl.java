@@ -11,9 +11,11 @@ import com.eventhub.category.vo.CategoryListVO;
 import com.eventhub.common.audit.AuditAction;
 import com.eventhub.common.audit.AuditService;
 import com.eventhub.common.exception.BusinessException;
+import com.eventhub.common.exception.FieldValidationException;
 import com.eventhub.common.exception.NotFoundException;
 import com.eventhub.common.msg.MsgCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,7 +37,7 @@ public class CategoryServiceImpl implements CategoryService {
 
     @Override
     public List<CategoryListVO> listAdmin() {
-        return categoryMapper.toListVOList(categoryRepository.findAll());
+        return categoryMapper.toListVOList(categoryRepository.findAll(Sort.by("name")));
     }
 
     @Override
@@ -46,11 +48,11 @@ public class CategoryServiceImpl implements CategoryService {
     @Override
     @Transactional
     public CategoryDetailVO create(CategoryCreateDTO dto) {
-        if (categoryRepository.existsByNameIgnoreCase(dto.getName().trim())) {
-            throw new BusinessException(MsgCode.MSG_03);
+        if (categoryRepository.existsByNameIgnoreCase(dto.getName())) {
+            throw new FieldValidationException("name", "Tên danh mục đã tồn tại");
         }
         Category entity = categoryMapper.toEntity(dto);
-        entity.setName(dto.getName().trim());
+        entity.setName(dto.getName());
         if (entity.getIsVisible() == null) {
             entity.setIsVisible(true);
         }
@@ -65,13 +67,13 @@ public class CategoryServiceImpl implements CategoryService {
     public CategoryDetailVO update(Long id, CategoryUpdateDTO dto) {
         Category entity = findOrThrow(id);
         CategoryDetailVO before = categoryMapper.toDetailVO(entity);
-        if (dto.getName() != null && !dto.getName().isBlank()
-                && categoryRepository.existsByNameIgnoreCaseAndIdNot(dto.getName().trim(), id)) {
-            throw new BusinessException(MsgCode.MSG_03);
+        if (dto.getName() != null
+                && categoryRepository.existsByNameIgnoreCaseAndIdNot(dto.getName(), id)) {
+            throw new FieldValidationException("name", "Tên danh mục đã tồn tại");
         }
         categoryMapper.updateEntity(dto, entity);
-        if (dto.getName() != null && !dto.getName().isBlank()) {
-            entity.setName(dto.getName().trim());
+        if (dto.getName() != null) {
+            entity.setName(dto.getName());
         }
         Category saved = categoryRepository.save(entity);
         CategoryDetailVO after = categoryMapper.toDetailVO(saved);
@@ -93,6 +95,6 @@ public class CategoryServiceImpl implements CategoryService {
 
     private Category findOrThrow(Long id) {
         return categoryRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_41));
+                .orElseThrow(() -> new NotFoundException(MsgCode.CATEGORY_NOT_FOUND));
     }
 }

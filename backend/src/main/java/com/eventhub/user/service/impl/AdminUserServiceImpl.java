@@ -4,6 +4,9 @@ import com.eventhub.common.api.PageResponse;
 import com.eventhub.common.audit.AuditAction;
 import com.eventhub.common.audit.AuditService;
 import com.eventhub.common.exception.BusinessException;
+import com.eventhub.common.exception.FieldValidationException;
+import com.eventhub.common.security.SecurityUtils;
+import com.eventhub.common.util.PageUtils;
 import com.eventhub.common.exception.NotFoundException;
 import com.eventhub.common.msg.MsgCode;
 import com.eventhub.user.dto.ActiveStatusDTO;
@@ -22,6 +25,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -35,11 +39,9 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     public PageResponse<UserProfileVO> list(AdminUserQueryDTO query) {
-        int size = query.getSize() > 0 ? Math.min(query.getSize(), 100) : 20;
-        PageRequest pageable = PageRequest.of(Math.max(query.getPage(), 0), size, Sort.by("id").ascending());
-        Page<User> page = query.getRole() == null
-                ? userRepository.findAll(pageable)
-                : userRepository.findByRole(query.getRole(), pageable);
+        PageRequest pageable = PageUtils.of(query.getPage(), query.getSize(), 20, Sort.by("id").ascending());
+        Page<User> page = userRepository.search(
+                query.getRole(), query.getIsActive(), PageUtils.containsPattern(query.getQ()), pageable);
         return PageResponse.of(
                 page.getContent().stream().map(userMapper::toProfileVO).toList(),
                 page.getNumber(), page.getSize(), page.getTotalElements());
@@ -48,25 +50,22 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional
     public UserProfileVO create(AdminUserCreateDTO dto) {
-        String email = dto.getEmail().trim().toLowerCase();
-        if (userRepository.existsByEmail(email)) {
-            throw new BusinessException(MsgCode.MSG_03);
+        if (dto.getRole() != UserRole.CASHIER && dto.getRole() != UserRole.CHECKIN) {
+            throw new FieldValidationException("role", "Chỉ tạo được tài khoản Thu ngân hoặc Nhân viên check-in");
         }
-        if (dto.getRole() == UserRole.ADMIN) {
-            // allow creating admin for demo
+        String email = dto.getEmail().toLowerCase(Locale.ROOT);
+        if (userRepository.existsByEmail(email)) {
+            throw new BusinessException(MsgCode.MSG_02);
         }
         User user = new User();
-        user.setFullName(dto.getFullName().trim());
+        user.setFullName(dto.getFullName());
         user.setEmail(email);
-        user.setPhone(dto.getPhone().trim());
+        user.setPhone(dto.getPhone());
         user.setPasswordHash(passwordEncoder.encode(dto.getPassword()));
         user.setRole(dto.getRole());
         user.setReputationPoint(0);
         user.setIsActive(true);
         User saved = userRepository.save(user);
-        saved.setCreatedBy(saved.getId());
-        saved.setUpdatedBy(saved.getId());
-        saved = userRepository.save(saved);
         UserProfileVO vo = userMapper.toProfileVO(saved);
         auditService.record(AuditAction.CREATE_USER, "USER", saved.getId(), null, vo);
         return vo;
@@ -75,7 +74,10 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional
     public UserProfileVO setActive(Long id, ActiveStatusDTO dto) {
-        User user = userRepository.findById(id).orElseThrow(() -> new NotFoundException(MsgCode.MSG_40));
+        if (Boolean.FALSE.equals(dto.getIsActive()) && id.equals(SecurityUtils.requireCurrentUserId())) {
+            throw new BusinessException(MsgCode.CANNOT_LOCK_SELF);
+        }
+        User user = userRepository.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException(MsgCode.USER_NOT_FOUND));
         UserProfileVO before = userMapper.toProfileVO(user);
         user.setIsActive(dto.getIsActive());
         User saved = userRepository.save(user);
@@ -87,7 +89,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional
     public UserProfileVO unblockRegistration(Long id) {
-        User user = userRepository.findById(id).orElseThrow(() -> new NotFoundException(MsgCode.MSG_40));
+        User user = userRepository.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException(MsgCode.USER_NOT_FOUND));
         UserProfileVO before = userMapper.toProfileVO(user);
         user.setBlockedUntil(null);
         User saved = userRepository.save(user);

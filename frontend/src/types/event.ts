@@ -1,4 +1,4 @@
-import type { EventFormat, EventStatus } from './enums'
+import type { EventFormat, EventStatus, RegistrationStatus } from './enums'
 
 export interface EventListItem {
   id: number
@@ -8,8 +8,10 @@ export interface EventListItem {
   categoryName?: string
   format: EventFormat
   location?: string | null
-  startAt: string
-  endAt: string
+  /** Trống khi sự kiện vừa được nhân bản (UC-18). */
+  startAt?: string | null
+  endAt?: string | null
+  registerCloseAt?: string | null
   ticketPrice: number
   capacity: number
   seatsUsed: number
@@ -21,7 +23,6 @@ export interface EventDetail extends EventListItem {
   description?: string | null
   onlineLink?: string | null
   registerOpenAt?: string | null
-  registerCloseAt?: string | null
   holdHours?: number
   waitlistEnabled?: boolean
   reminderEnabled?: boolean
@@ -32,6 +33,12 @@ export interface EventDetail extends EventListItem {
   checkinOpenMinutes?: number
   feedbackEnabled?: boolean
   noshowPenaltyEnabled?: boolean
+  hasRegistrations: boolean
+  registrationOpen: boolean
+  myRegistrationCode?: string | null
+  myRegistrationStatus?: RegistrationStatus | null
+  averageRating?: number | null
+  reviewCount: number
   cancelReason?: string | null
   createdAt?: string
   updatedAt?: string
@@ -39,6 +46,7 @@ export interface EventDetail extends EventListItem {
 
 export interface HomeData {
   upcoming: EventListItem[]
+  fewSeats: EventListItem[]
 }
 
 export interface EventQuery {
@@ -47,6 +55,7 @@ export interface EventQuery {
   freeOnly?: boolean
   paidOnly?: boolean
   hasSeats?: boolean
+  status?: EventStatus
   from?: string
   to?: string
   q?: string
@@ -63,8 +72,8 @@ export interface EventFormPayload {
   onlineLink?: string
   startAt: string
   endAt: string
-  registerOpenAt?: string
-  registerCloseAt?: string
+  registerOpenAt?: string | null
+  registerCloseAt?: string | null
   ticketPrice: number
   capacity: number
   holdHours?: number
@@ -77,6 +86,13 @@ export interface EventFormPayload {
   checkinOpenMinutes?: number
   feedbackEnabled?: boolean
   noshowPenaltyEnabled?: boolean
+}
+
+export interface Review {
+  reviewerName: string
+  rating: number
+  comment?: string | null
+  createdAt: string
 }
 
 export interface Category {

@@ -19,7 +19,9 @@ public class EventStateMachine {
         transitions.put(EventStatus.DRAFT, EnumSet.of(EventStatus.PUBLISHED, EventStatus.CANCELLED));
         transitions.put(EventStatus.PUBLISHED, EnumSet.of(
                 EventStatus.HIDDEN, EventStatus.ONGOING, EventStatus.CANCELLED));
-        transitions.put(EventStatus.HIDDEN, EnumSet.of(EventStatus.PUBLISHED, EventStatus.CANCELLED));
+        // Đang ẩn thì kết thúc thẳng, không qua ONGOING vì ONGOING hiện công khai
+        transitions.put(EventStatus.HIDDEN, EnumSet.of(
+                EventStatus.PUBLISHED, EventStatus.COMPLETED, EventStatus.CANCELLED));
         transitions.put(EventStatus.ONGOING, EnumSet.of(EventStatus.COMPLETED));
         transitions.put(EventStatus.COMPLETED, EnumSet.noneOf(EventStatus.class));
         transitions.put(EventStatus.CANCELLED, EnumSet.noneOf(EventStatus.class));
@@ -28,7 +30,7 @@ public class EventStateMachine {
     public void assertTransition(EventStatus from, EventStatus to) {
         Set<EventStatus> allowed = transitions.getOrDefault(from, EnumSet.noneOf(EventStatus.class));
         if (!allowed.contains(to)) {
-            throw new BusinessException(MsgCode.MSG_26);
+            throw new BusinessException(MsgCode.EVENT_INVALID_STATE);
         }
     }
 }

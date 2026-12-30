@@ -1,6 +1,5 @@
 package com.eventhub.cashier.vo;
 
-import com.eventhub.registration.vo.RegistrationDetailVO;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -8,6 +7,6 @@ import lombok.Getter;
 @Builder
 public class RefundConfirmVO {
 
-    private RegistrationDetailVO registration;
+    private CashierRegistrationVO registration;
     private PayoutVO payout;
 }

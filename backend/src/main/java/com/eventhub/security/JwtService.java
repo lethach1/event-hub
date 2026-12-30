@@ -1,70 +1,74 @@
 package com.eventhub.security;
 
-import com.eventhub.common.security.EventHubPrincipal;
+import com.eventhub.common.util.HashUtils;
 import com.eventhub.config.AppProperties;
-import com.eventhub.user.entity.UserRole;
+import com.eventhub.user.entity.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Date;
 
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class JwtService {
 
-    private final AppProperties appProperties;
+    private static final int MIN_SECRET_BYTES = 32;
+    private static final String CLAIM_CREDENTIAL = "cred";
 
-    public String generateToken(EventHubPrincipal principal) {
+    private final AppProperties appProperties;
+    private final SecretKey signingKey;
+
+    public JwtService(AppProperties appProperties) {
+        this.appProperties = appProperties;
+        this.signingKey = buildKey(appProperties.getJwt().getSecret());
+    }
+
+    public String generateToken(User user) {
         Date now = new Date();
-        Date exp = new Date(now.getTime() + appProperties.getJwt().getExpirationMs());
         return Jwts.builder()
-                .subject(String.valueOf(principal.getUserId()))
-                .claim("email", principal.getEmail())
-                .claim("role", principal.getRole().name())
+                .subject(String.valueOf(user.getId()))
+                .claim("email", user.getEmail())
+                .claim("role", user.getRole().name())
+                .claim(CLAIM_CREDENTIAL, credentialFingerprint(user))
                 .issuedAt(now)
-                .expiration(exp)
-                .signWith(signingKey())
+                .expiration(new Date(now.getTime() + appProperties.getJwt().getExpirationMs()))
+                .signWith(signingKey)
                 .compact();
     }
 
     public Claims parseClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(signingKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        return Jwts.parser().verifyWith(signingKey).build().parseSignedClaims(token).getPayload();
     }
 
-    public EventHubPrincipal toPrincipal(Claims claims) {
-        Long userId = Long.valueOf(claims.getSubject());
-        String email = claims.get("email", String.class);
-        UserRole role = UserRole.valueOf(claims.get("role", String.class));
-        return new EventHubPrincipal(userId, email, "", role, true);
+    /** Token chỉ còn hiệu lực khi được cấp với đúng mật khẩu hiện tại của tài khoản. */
+    public boolean matchesCurrentCredential(Claims claims, User user) {
+        String claimed = claims.get(CLAIM_CREDENTIAL, String.class);
+        return claimed != null && MessageDigest.isEqual(
+                claimed.getBytes(StandardCharsets.UTF_8),
+                credentialFingerprint(user).getBytes(StandardCharsets.UTF_8));
     }
 
-    private SecretKey signingKey() {
-        String secret = appProperties.getJwt().getSecret();
-        byte[] keyBytes;
-        try {
-            keyBytes = Decoders.BASE64.decode(secret);
-        } catch (Exception ex) {
-            keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+    private static String credentialFingerprint(User user) {
+        return HashUtils.sha256Hex(user.getPasswordHash()).substring(0, 16);
+    }
+
+    private static SecretKey buildKey(String secret) {
+        if (!StringUtils.hasText(secret)) {
+            log.warn("Chưa cấu hình APP_JWT_SECRET: dùng khóa ngẫu nhiên cho lần chạy này, "
+                    + "mọi phiên đăng nhập sẽ hết hiệu lực khi khởi động lại.");
+            return Jwts.SIG.HS256.key().build();
         }
-        return Keys.hmacShaKeyFor(padKey(keyBytes));
-    }
-
-    private byte[] padKey(byte[] keyBytes) {
-        if (keyBytes.length >= 32) {
-            return keyBytes;
+        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException("APP_JWT_SECRET phải dài tối thiểu " + MIN_SECRET_BYTES + " byte");
         }
-        byte[] padded = new byte[32];
-        System.arraycopy(keyBytes, 0, padded, 0, keyBytes.length);
-        return padded;
+        return Keys.hmacShaKeyFor(bytes);
     }
 }

@@ -11,10 +11,9 @@ import java.util.Optional;
 public class QrOrCodeExistsRule implements CheckInRule {
 
     @Override
-    public Optional<MsgCode> evaluate(CheckInContext context) {
-        if (context.getRegistration() == null) {
-            return Optional.of(MsgCode.MSG_36);
-        }
-        return Optional.empty();
+    public Optional<CheckInFailure> evaluate(CheckInContext context) {
+        return context.getRegistration() == null
+                ? Optional.of(new CheckInFailure(MsgCode.MSG_30))
+                : Optional.empty();
     }
 }

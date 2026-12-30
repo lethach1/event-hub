@@ -11,11 +11,11 @@ import lombok.Setter;
 @Setter
 public class FeedbackCreateDTO {
 
-    @NotNull
-    @Min(1)
-    @Max(5)
+    @NotNull(message = "Chọn số sao từ 1 đến 5")
+    @Min(value = 1, message = "Chọn số sao từ 1 đến 5")
+    @Max(value = 5, message = "Chọn số sao từ 1 đến 5")
     private Integer rating;
 
-    @Size(max = 500)
+    @Size(max = 500, message = "Nhận xét tối đa 500 ký tự")
     private String comment;
 }

@@ -1,5 +1,6 @@
 package com.eventhub.report.service;
 
+import com.eventhub.registration.entity.RegistrationStatus;
 import com.eventhub.report.vo.DashboardVO;
 import com.eventhub.report.vo.EventReportVO;
 
@@ -11,7 +12,7 @@ public interface ReportService {
 
     EventReportVO eventReport(Long eventId);
 
-    byte[] exportEventRegistrationsXlsx(Long eventId);
+    byte[] exportEventRegistrationsXlsx(Long eventId, RegistrationStatus status, String q);
 
     byte[] exportEventReportXlsx(Long eventId);
 }

@@ -9,6 +9,10 @@ import lombok.Setter;
 public class AdminUserQueryDTO {
 
     private UserRole role;
+    /** true = đang hoạt động, false = đang khóa, null = tất cả. */
+    private Boolean isActive;
+    /** Tìm trong họ tên, email, số điện thoại. */
+    private String q;
     private int page = 0;
     private int size = 20;
 }

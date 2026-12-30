@@ -1,6 +1,7 @@
 package com.eventhub.event.dto;
 
 import com.eventhub.event.entity.EventFormat;
+import com.eventhub.event.entity.EventStatus;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -15,7 +16,10 @@ public class EventQueryDTO {
     private EventFormat format;
     private Boolean freeOnly;
     private Boolean paidOnly;
+    /** true = còn chỗ, false = đã đủ chỗ. */
     private Boolean hasSeats;
+    /** Chỉ có tác dụng với danh sách của Admin. */
+    private EventStatus status;
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
     private Instant from;

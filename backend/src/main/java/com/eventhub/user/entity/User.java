@@ -11,12 +11,14 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDate;
 
 @Getter
 @Setter
 @Entity
+@DynamicUpdate
 @Table(name = "users")
 public class User extends AbstractAuditEntity {
 

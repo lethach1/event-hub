@@ -1,6 +1,7 @@
-import { apiGet, apiPost } from './http'
+import { apiGet, apiPostWithMessage } from './http'
 import type { PageResponse } from '../types/api'
 import type {
+  CashierQuery,
   CashierRegistration,
   ConfirmPaymentPayload,
   ConfirmRefundPayload,
@@ -9,12 +10,14 @@ import type {
 } from '../types/cashier'
 
 export const cashierApi = {
-  registrations: (params?: { q?: string; page?: number; size?: number }) =>
+  registrations: (params?: CashierQuery) =>
     apiGet<PageResponse<CashierRegistration>>('/cashier/registrations', { params }),
+  registration: (code: string) =>
+    apiGet<CashierRegistration>(`/cashier/registrations/${encodeURIComponent(code)}`),
   confirmPayment: (code: string, payload: ConfirmPaymentPayload) =>
-    apiPost<PaymentConfirm>(`/cashier/registrations/${code}/confirm-payment`, payload),
-  refunds: (params?: { q?: string; page?: number; size?: number }) =>
+    apiPostWithMessage<PaymentConfirm>(`/cashier/registrations/${code}/confirm-payment`, payload),
+  refunds: (params?: CashierQuery) =>
     apiGet<PageResponse<CashierRegistration>>('/cashier/refunds', { params }),
   confirmRefund: (code: string, payload: ConfirmRefundPayload) =>
-    apiPost<RefundConfirm>(`/cashier/registrations/${code}/confirm-refund`, payload),
+    apiPostWithMessage<RefundConfirm>(`/cashier/registrations/${code}/confirm-refund`, payload),
 }

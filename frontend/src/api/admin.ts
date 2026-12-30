@@ -1,10 +1,20 @@
-import { apiBlob, apiDelete, apiGet, apiPatch, apiPost, apiPut } from './http'
+import { apiBlob, apiDelete, apiGet, apiPatch, apiPost, apiPostWithMessage, apiPut } from './http'
 import type { PageResponse } from '../types/api'
 import type { Category, EventDetail, EventFormPayload, EventListItem, EventQuery } from '../types/event'
-import type { RegistrationListItem } from '../types/registration'
-import type { AdminUserCreatePayload, UserProfile } from '../types/user'
-import type { UserRole } from '../types/enums'
-import type { Dashboard, EventReport } from '../types/admin'
+import type { AdminUserCreatePayload, AdminUserQuery, UserProfile } from '../types/user'
+import type { RegistrationStatus } from '../types/enums'
+import type {
+  Dashboard,
+  EventCancelSummary,
+  EventRegistrationRow,
+  EventReport,
+  StatusCounts,
+} from '../types/admin'
+
+interface RegistrationFilter {
+  status?: RegistrationStatus
+  q?: string
+}
 
 export const adminApi = {
   events: {
@@ -15,20 +25,21 @@ export const adminApi = {
       apiPut<EventDetail>(`/admin/events/${id}`, payload),
     publish: (id: number) => apiPost<EventDetail>(`/admin/events/${id}/publish`),
     hide: (id: number) => apiPost<EventDetail>(`/admin/events/${id}/hide`),
+    cancelSummary: (id: number) => apiGet<EventCancelSummary>(`/admin/events/${id}/cancel-summary`),
     cancel: (id: number, reason: string) =>
-      apiPost<EventDetail>(`/admin/events/${id}/cancel`, { reason }),
+      apiPostWithMessage<EventDetail>(`/admin/events/${id}/cancel`, { reason }),
     clone: (id: number) => apiPost<EventDetail>(`/admin/events/${id}/clone`),
     remove: (id: number) => apiDelete(`/admin/events/${id}`),
     cover: (id: number, file: File) => {
       const form = new FormData()
       form.append('file', file)
-      return apiPost<EventDetail>(`/admin/events/${id}/cover`, form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
+      return apiPost<EventDetail>(`/admin/events/${id}/cover`, form)
     },
-    registrations: (id: number, params?: { page?: number; size?: number }) =>
-      apiGet<PageResponse<RegistrationListItem>>(`/admin/events/${id}/registrations`, { params }),
-    exportRegistrations: (id: number) => apiBlob(`/admin/events/${id}/registrations/export`),
+    registrations: (id: number, params?: RegistrationFilter & { page?: number; size?: number }) =>
+      apiGet<PageResponse<EventRegistrationRow>>(`/admin/events/${id}/registrations`, { params }),
+    registrationCounts: (id: number) => apiGet<StatusCounts>(`/admin/events/${id}/registrations/counts`),
+    exportRegistrations: (id: number, params?: RegistrationFilter) =>
+      apiBlob(`/admin/events/${id}/registrations/export`, { params }),
     report: (id: number) => apiGet<EventReport>(`/admin/events/${id}/report`),
     exportReport: (id: number) => apiBlob(`/admin/events/${id}/report/export`),
   },
@@ -41,7 +52,7 @@ export const adminApi = {
     remove: (id: number) => apiDelete(`/admin/categories/${id}`),
   },
   users: {
-    list: (params?: { role?: UserRole; page?: number; size?: number }) =>
+    list: (params?: AdminUserQuery) =>
       apiGet<PageResponse<UserProfile>>('/admin/users', { params }),
     create: (payload: AdminUserCreatePayload) => apiPost<UserProfile>('/admin/users', payload),
     setActive: (id: number, isActive: boolean) =>

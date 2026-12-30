@@ -1,5 +1,6 @@
 package com.eventhub.category.dto;
 
+import com.eventhub.common.validation.ValidationRules;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -17,4 +18,8 @@ public class CategoryCreateDTO {
     private String description;
 
     private Boolean isVisible = true;
+
+    public void setName(String name) {
+        this.name = ValidationRules.trim(name);
+    }
 }

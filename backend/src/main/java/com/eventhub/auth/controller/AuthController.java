@@ -7,6 +7,7 @@ import com.eventhub.auth.dto.ResetPasswordDTO;
 import com.eventhub.auth.service.AuthService;
 import com.eventhub.auth.vo.AuthTokenVO;
 import com.eventhub.common.api.ApiResponse;
+import com.eventhub.common.msg.MsgCode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -42,8 +43,7 @@ public class AuthController {
     @PostMapping("/forgot-password")
     public ApiResponse<Map<String, String>> forgotPassword(@Valid @RequestBody ForgotPasswordDTO dto) {
         authService.forgotPassword(dto);
-        return ApiResponse.ok(Map.of(
-                "message", "Nếu email tồn tại, hướng dẫn đặt lại mật khẩu đã được gửi"));
+        return ApiResponse.ok(Map.of("message", MsgCode.MSG_05.getMessage()), MsgCode.MSG_05);
     }
 
     @Operation(summary = "Đặt lại mật khẩu bằng token")

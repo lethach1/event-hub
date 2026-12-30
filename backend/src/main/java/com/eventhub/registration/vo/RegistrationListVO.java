@@ -15,8 +15,11 @@ public class RegistrationListVO {
     private Long eventId;
     private String eventTitle;
     private Instant eventStartAt;
+    private Instant eventEndAt;
     private RegistrationStatus status;
     private Long amountDue;
     private Instant registeredAt;
     private Instant holdExpiresAt;
+    private boolean canCancel;
+    private boolean canFeedback;
 }

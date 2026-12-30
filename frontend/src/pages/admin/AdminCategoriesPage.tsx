@@ -1,121 +1,160 @@
-import { Button, Form, Input, Modal, Popconfirm, Space, Switch, Table, message } from 'antd'
+import { Button, Form, Input, Modal, Popconfirm, Space, Switch, Table, Tag, message } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { adminApi } from '../../api/admin'
+import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
-import { showApiError } from '../../utils/error'
+import { PageState } from '../../components/PageState'
 import type { Category } from '../../types/event'
+import { showApiError, showFormError } from '../../utils/error'
+
+interface CategoryValues {
+  name: string
+  description?: string
+  isVisible: boolean
+}
 
 export function AdminCategoriesPage() {
-  const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [editing, setEditing] = useState<Category | null>(null)
-  const [form] = Form.useForm()
+  const [editing, setEditing] = useState<Category | 'new' | null>(null)
+  const query = useQuery({ queryKey: ['admin-categories'], queryFn: adminApi.categories.list })
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['admin-categories'],
-    queryFn: adminApi.categories.list,
-  })
+  return (
+    <>
+      <PageHeader
+        title="Danh mục sự kiện"
+        extra={
+          <Button type="primary" onClick={() => setEditing('new')}>
+            Thêm danh mục
+          </Button>
+        }
+      />
+      <PageState query={query}>
+        {(categories) => (
+          <Table<Category>
+            className="table-striped"
+            size="middle"
+            rowKey="id"
+            dataSource={categories}
+            pagination={false}
+            scroll={{ x: 600 }}
+            locale={{ emptyText: <EmptyState description="Chưa có danh mục nào" /> }}
+            columns={[
+              { title: 'Tên', dataIndex: 'name' },
+              { title: 'Mô tả', dataIndex: 'description', render: (v?: string | null) => v || '—' },
+              {
+                title: 'Hiển thị',
+                dataIndex: 'isVisible',
+                render: (v: boolean) => (v ? <Tag color="success">Đang hiện</Tag> : <Tag>Đang ẩn</Tag>),
+              },
+              { title: 'Thao tác', render: (_, row) => <RowActions category={row} onEdit={() => setEditing(row)} /> },
+            ]}
+          />
+        )}
+      </PageState>
+      {editing ? (
+        <CategoryModal category={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />
+      ) : null}
+    </>
+  )
+}
 
-  const saveMut = useMutation({
-    mutationFn: async (values: { name: string; description?: string; isVisible?: boolean }) => {
-      if (editing) return adminApi.categories.update(editing.id, values)
-      return adminApi.categories.create(values)
-    },
+function useRefresh() {
+  const queryClient = useQueryClient()
+  return () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-categories'] })
+    queryClient.invalidateQueries({ queryKey: ['categories'] })
+  }
+}
+
+function RowActions({ category, onEdit }: { category: Category; onEdit: () => void }) {
+  const refresh = useRefresh()
+  const toggle = useMutation({
+    mutationFn: () => adminApi.categories.update(category.id, { isVisible: !category.isVisible }),
     onSuccess: () => {
-      message.success('Đã lưu danh mục')
-      setOpen(false)
-      setEditing(null)
-      qc.invalidateQueries({ queryKey: ['admin-categories'] })
-      qc.invalidateQueries({ queryKey: ['categories'] })
+      message.success('Đã lưu')
+      refresh()
     },
     onError: showApiError,
   })
-
-  const deleteMut = useMutation({
-    mutationFn: adminApi.categories.remove,
+  const remove = useMutation({
+    mutationFn: () => adminApi.categories.remove(category.id),
     onSuccess: () => {
       message.success('Đã xóa')
-      qc.invalidateQueries({ queryKey: ['admin-categories'] })
+      refresh()
     },
     onError: showApiError,
   })
 
   return (
-    <div>
-      <PageHeader
-        title="Danh mục"
-        extra={
-          <Button
-            type="primary"
-            onClick={() => {
-              setEditing(null)
-              form.resetFields()
-              form.setFieldsValue({ isVisible: true })
-              setOpen(true)
-            }}
-          >
-            Thêm
-          </Button>
-        }
-      />
-      <Table<Category>
-        rowKey="id"
-        loading={isLoading}
-        dataSource={data}
-        columns={[
-          { title: 'Tên', dataIndex: 'name' },
-          { title: 'Mô tả', dataIndex: 'description' },
-          {
-            title: 'Hiện',
-            dataIndex: 'isVisible',
-            render: (v: boolean) => (v ? 'Có' : 'Ẩn'),
-          },
-          {
-            title: '',
-            render: (_, row) => (
-              <Space>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setEditing(row)
-                    form.setFieldsValue(row)
-                    setOpen(true)
-                  }}
-                >
-                  Sửa
-                </Button>
-                <Popconfirm title="Xóa danh mục?" onConfirm={() => deleteMut.mutate(row.id)}>
-                  <Button size="small" danger>
-                    Xóa
-                  </Button>
-                </Popconfirm>
-              </Space>
-            ),
-          },
-        ]}
-      />
-      <Modal
-        title={editing ? 'Sửa danh mục' : 'Thêm danh mục'}
-        open={open}
-        onCancel={() => setOpen(false)}
-        footer={null}
+    <Space>
+      <Button size="small" onClick={onEdit}>
+        Sửa
+      </Button>
+      <Button size="small" loading={toggle.isPending} onClick={() => toggle.mutate()}>
+        {category.isVisible ? 'Ẩn' : 'Hiện'}
+      </Button>
+      <Popconfirm title="Xóa danh mục này?" okText="Xóa" cancelText="Không" onConfirm={() => remove.mutate()}>
+        <Button size="small" danger loading={remove.isPending}>
+          Xóa
+        </Button>
+      </Popconfirm>
+    </Space>
+  )
+}
+
+function CategoryModal({ category, onClose }: { category?: Category; onClose: () => void }) {
+  const refresh = useRefresh()
+  const [form] = Form.useForm<CategoryValues>()
+  const save = useMutation({
+    mutationFn: (values: CategoryValues) =>
+      category ? adminApi.categories.update(category.id, values) : adminApi.categories.create(values),
+    onSuccess: () => {
+      message.success('Đã lưu')
+      refresh()
+      onClose()
+    },
+    onError: (e) => showFormError(form, e),
+  })
+
+  return (
+    <Modal title={category ? 'Sửa danh mục' : 'Thêm danh mục'} open onCancel={onClose} footer={null}>
+      <Form
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        initialValues={{
+          name: category?.name,
+          description: category?.description ?? '',
+          isVisible: category?.isVisible ?? true,
+        }}
+        onFinish={(v) => save.mutate(v)}
       >
-        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)}>
-          <Form.Item name="name" label="Tên" rules={[{ required: true, max: 100 }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="description" label="Mô tả">
-            <Input.TextArea rows={2} />
-          </Form.Item>
-          <Form.Item name="isVisible" label="Hiển thị" valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={saveMut.isPending} block>
-            Lưu
-          </Button>
-        </Form>
-      </Modal>
-    </div>
+        <Form.Item
+          name="name"
+          label="Tên danh mục"
+          rules={[
+            { required: true, whitespace: true, message: 'Nhập tên danh mục' },
+            { max: 100, message: 'Tên danh mục tối đa 100 ký tự' },
+          ]}
+        >
+          <Input />
+        </Form.Item>
+        <Form.Item name="description" label="Mô tả" rules={[{ max: 255, message: 'Mô tả tối đa 255 ký tự' }]}>
+          <Input.TextArea rows={2} />
+        </Form.Item>
+        <Form.Item
+          name="isVisible"
+          label="Cho chọn khi tạo sự kiện"
+          layout="horizontal"
+          colon={false}
+          valuePropName="checked"
+        >
+          <Switch />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" loading={save.isPending} block>
+          Lưu
+        </Button>
+      </Form>
+    </Modal>
   )
 }

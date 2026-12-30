@@ -10,12 +10,12 @@ import lombok.Setter;
 @Setter
 public class ConfirmPaymentDTO {
 
-    @NotNull
+    @NotNull(message = "Chọn hình thức thu")
     private PaymentMethod method;
 
-    @Size(max = 100)
+    @Size(max = 100, message = "Mã giao dịch tối đa 100 ký tự")
     private String transactionRef;
 
-    @Size(max = 255)
+    @Size(max = 255, message = "Ghi chú tối đa 255 ký tự")
     private String note;
 }

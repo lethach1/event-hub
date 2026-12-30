@@ -11,10 +11,9 @@ import java.time.Instant;
 @Builder
 public class CheckInContext {
 
-    private final Long eventId;
-    private final String qrToken;
-    private final String code;
+    /** Sự kiện nhân viên đang trực. */
     private final Event event;
+    /** null khi không tìm thấy mã. */
     private final Registration registration;
     private final Instant now;
 }

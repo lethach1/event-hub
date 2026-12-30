@@ -1,5 +1,4 @@
 import type { PaymentMethod, RegistrationStatus } from './enums'
-import type { RegistrationDetail } from './registration'
 
 export interface CashierRegistration {
   id: number
@@ -13,6 +12,22 @@ export interface CashierRegistration {
   attendeePhone: string
   eventId: number
   eventTitle: string
+  receiptCode?: string | null
+  amountReceived?: number | null
+  cancelReason?: string | null
+  cancelledByName?: string | null
+  cancelledByOrganizer?: boolean | null
+  /** Sự kiện do ban tổ chức hủy: tiền phạt khóa ở 0đ (BR-13). */
+  penaltyLocked: boolean
+}
+
+export interface CashierQuery {
+  q?: string
+  eventId?: number
+  status?: RegistrationStatus
+  allStatuses?: boolean
+  page?: number
+  size?: number
 }
 
 export interface Receipt {
@@ -43,25 +58,55 @@ export interface Payout {
 }
 
 export interface PaymentConfirm {
-  registration: RegistrationDetail
+  registration: CashierRegistration
   receipt: Receipt
 }
 
 export interface RefundConfirm {
-  registration: RegistrationDetail
+  registration: CashierRegistration
   payout: Payout
 }
 
 export interface LedgerItem {
-  voucherType: 'PT' | 'PC' | string
+  voucherType: 'PT' | 'PC'
   voucherCode: string
   registrationCode?: string
+  eventId?: number
+  eventTitle?: string
+  attendeeName?: string
+  attendeeEmail?: string
   amount: number
   penaltyAmount?: number | null
   refundAmount?: number | null
+  penaltyReason?: string | null
+  receiptCode?: string | null
   method: PaymentMethod
+  transactionRef?: string | null
+  note?: string | null
   adjustmentNote?: string | null
+  adjustedByName?: string | null
+  adjustedAt?: string | null
+  createdByName?: string | null
   createdAt: string
+}
+
+export interface LedgerFilter {
+  type?: 'ALL' | 'PT' | 'PC'
+  eventId?: number
+  from?: string
+  to?: string
+}
+
+export interface LedgerSummary {
+  receiptTotal: number
+  refundTotal: number
+  penaltyTotal: number
+  balance: number
+}
+
+export interface LedgerEvent {
+  id: number
+  title: string
 }
 
 export interface ConfirmPaymentPayload {
@@ -75,5 +120,4 @@ export interface ConfirmRefundPayload {
   penaltyAmount: number
   penaltyReason?: string
   transactionRef?: string
-  note?: string
 }

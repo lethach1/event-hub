@@ -1,105 +1,143 @@
-import { Button, DatePicker, Select, Space, Table, Typography } from 'antd'
-import { useQuery } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Select, Table } from 'antd'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { ledgerApi } from '../../api/ledger'
-import { PageHeader } from '../../components/PageHeader'
+import { DateRangeFilter } from '../../components/DateRangeFilter'
+import { EmptyState } from '../../components/EmptyState'
 import { MoneyText } from '../../components/MoneyText'
-import { dayjs, formatDateTime, toIso } from '../../utils/datetime'
-import { formatNumber } from '../../utils/format'
-import type { LedgerItem } from '../../types/cashier'
+import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
+import type { LedgerFilter, LedgerItem } from '../../types/cashier'
+import { dayRange, formatDateTime } from '../../utils/datetime'
+import { voucherTypeLabels } from '../../utils/labels'
+import { usePageInRange, useSearchFilters } from '../../utils/searchFilters'
+
+const PAGE_SIZE = 20
 
 export function LedgerPage() {
-  const [params, setParams] = useSearchParams()
-  const type = params.get('type') || 'ALL'
-  const page = Number(params.get('page') || '0')
-  const from = params.get('from') || undefined
-  const to = params.get('to') || undefined
+  const filters = useSearchFilters()
+  const type: LedgerFilter['type'] = filters.choice('type', ['PT', 'PC']) ?? 'ALL'
+  const eventId = filters.id('eventId')
+  const from = filters.text('from')
+  const to = filters.text('to')
+  const filter = { type, eventId, ...dayRange(from, to) }
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['ledger', type, from, to, page],
-    queryFn: () => ledgerApi.list({ type, from, to, page, size: 20 }),
+  const { data: events } = useQuery({ queryKey: ['ledger-events'], queryFn: ledgerApi.events })
+  const { data: summary } = useQuery({
+    queryKey: ['ledger-summary', filter],
+    queryFn: () => ledgerApi.summary(filter),
   })
-
-  const items = data?.items ?? []
-  const totalPt = items.filter((i) => i.voucherType === 'PT').reduce((s, i) => s + (i.amount || 0), 0)
-  const totalRefund = items.filter((i) => i.voucherType === 'PC').reduce((s, i) => s + (i.refundAmount || 0), 0)
-  const totalPenalty = items.filter((i) => i.voucherType === 'PC').reduce((s, i) => s + (i.penaltyAmount || 0), 0)
+  const query = useQuery({
+    queryKey: ['ledger', filter, filters.page],
+    queryFn: () => ledgerApi.list({ ...filter, page: filters.page, size: PAGE_SIZE }),
+    placeholderData: keepPreviousData,
+  })
+  usePageInRange(filters, query.data)
 
   return (
-    <div>
+    <>
       <PageHeader title="Sổ thu chi" />
-      <Space wrap style={{ marginBottom: 16 }}>
-        <Select
-          value={type}
-          style={{ width: 140 }}
-          options={[
-            { value: 'ALL', label: 'Tất cả' },
-            { value: 'PT', label: 'Phiếu thu' },
-            { value: 'PC', label: 'Phiếu chi' },
-          ]}
-          onChange={(v) => {
-            const next = new URLSearchParams(params)
-            next.set('type', v)
-            next.set('page', '0')
-            setParams(next)
-          }}
-        />
-        <DatePicker.RangePicker
-          showTime
-          value={from && to ? [dayjs(from), dayjs(to)] : null}
-          onChange={(range) => {
-            const next = new URLSearchParams(params)
-            if (!range?.[0] || !range?.[1]) {
-              next.delete('from')
-              next.delete('to')
-            } else {
-              next.set('from', toIso(range[0])!)
-              next.set('to', toIso(range[1])!)
-            }
-            next.set('page', '0')
-            setParams(next)
-          }}
-        />
-      </Space>
-      <Table<LedgerItem>
-        rowKey="voucherCode"
-        loading={isLoading}
-        dataSource={items}
-        pagination={{
-          current: page + 1,
-          pageSize: 20,
-          total: data?.totalElements,
-          onChange: (p) => {
-            const next = new URLSearchParams(params)
-            next.set('page', String(p - 1))
-            setParams(next)
-          },
-        }}
-        columns={[
-          { title: 'Loại', dataIndex: 'voucherType' },
-          { title: 'Mã phiếu', dataIndex: 'voucherCode' },
-          { title: 'Mã ĐK', dataIndex: 'registrationCode' },
-          { title: 'Số tiền', dataIndex: 'amount', render: (v: number) => <MoneyText value={v} /> },
-          { title: 'Hoàn', dataIndex: 'refundAmount', render: (v: number) => <MoneyText value={v} /> },
-          { title: 'Phạt', dataIndex: 'penaltyAmount', render: (v: number) => <MoneyText value={v} /> },
-          { title: 'PT', dataIndex: 'method' },
-          { title: 'Thời gian', dataIndex: 'createdAt', render: (v) => formatDateTime(v) },
-          {
-            title: '',
-            render: (_, row) => (
-              <Link to={`/so-thu-chi/${row.voucherCode}`}>
-                <Button type="link">Chi tiết</Button>
-              </Link>
-            ),
-          },
-        ]}
-        footer={() => (
-          <Typography.Text>
-            Trang này · Thu: {formatNumber(totalPt)}đ · Hoàn: {formatNumber(totalRefund)}đ · Phạt:{' '}
-            {formatNumber(totalPenalty)}đ · Số dư ước tính: {formatNumber(totalPt - totalRefund)}đ
-          </Typography.Text>
+      <div className="filters">
+        <label>
+          Sự kiện
+          <Select
+            allowClear
+            showSearch={{ optionFilterProp: 'label' }}
+            placeholder="Tất cả"
+            style={{ width: 260 }}
+            value={eventId}
+            options={(events ?? []).map((e) => ({ value: e.id, label: e.title }))}
+            onChange={(v) => filters.setFilter({ eventId: v })}
+          />
+        </label>
+        <label>
+          Khoảng ngày
+          <DateRangeFilter from={from} to={to} onChange={filters.setFilter} />
+        </label>
+        <label>
+          Loại phiếu
+          <Select
+            style={{ width: 140 }}
+            value={type}
+            options={[
+              { value: 'ALL', label: 'Tất cả' },
+              { value: 'PT', label: voucherTypeLabels.PT },
+              { value: 'PC', label: voucherTypeLabels.PC },
+            ]}
+            onChange={(v) => filters.setFilter({ type: v === 'ALL' ? undefined : v })}
+          />
+        </label>
+      </div>
+      <PageState query={query}>
+        {(page) => (
+          <Table<LedgerItem>
+            className="table-striped"
+            size="middle"
+            rowKey="voucherCode"
+            loading={query.isPlaceholderData}
+            dataSource={page.items}
+            scroll={{ x: 1000 }}
+            locale={{ emptyText: <EmptyState description="Không có phiếu nào khớp bộ lọc" /> }}
+            pagination={filters.pagination(page.totalElements, PAGE_SIZE)}
+            columns={[
+              {
+                title: 'Mã phiếu',
+                dataIndex: 'voucherCode',
+                render: (code: string) => (
+                  <Link className="mono" to={`/ledger/${code}`}>
+                    {code}
+                  </Link>
+                ),
+              },
+              { title: 'Ngày', dataIndex: 'createdAt', render: (v: string) => formatDateTime(v) },
+              {
+                title: 'Loại',
+                dataIndex: 'voucherType',
+                render: (v: LedgerItem['voucherType']) => voucherTypeLabels[v],
+              },
+              { title: 'Người tham gia', dataIndex: 'attendeeName' },
+              { title: 'Sự kiện', dataIndex: 'eventTitle' },
+              {
+                title: 'Số tiền',
+                align: 'right',
+                render: (_, row) => (
+                  <>
+                    <MoneyText value={row.voucherType === 'PC' ? row.refundAmount : row.amount} />
+                    {row.penaltyAmount ? (
+                      <div className="muted">
+                        Phạt <MoneyText value={row.penaltyAmount} />
+                      </div>
+                    ) : null}
+                  </>
+                ),
+              },
+              { title: 'Người lập', dataIndex: 'createdByName', render: (v?: string | null) => v || '—' },
+            ]}
+          />
         )}
-      />
+      </PageState>
+      {summary ? (
+        <section style={{ marginTop: 24 }} aria-label="Tổng theo bộ lọc">
+          <h2 className="section-title">Tổng theo bộ lọc hiện tại</h2>
+          <div className="stat-grid">
+            <Total label="Tổng thu" value={summary.receiptTotal} />
+            <Total label="Tổng thực hoàn" value={summary.refundTotal} />
+            <Total label="Tổng tiền phạt" value={summary.penaltyTotal} />
+            <Total label="Số dư còn lại" value={summary.balance} />
+          </div>
+        </section>
+      ) : null}
+    </>
+  )
+}
+
+function Total({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="stat">
+      <span>{label}</span>
+      <strong>
+        <MoneyText value={value} />
+      </strong>
     </div>
   )
 }

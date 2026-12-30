@@ -1,85 +1,68 @@
 package com.eventhub.registration.service;
 
+import com.eventhub.common.audit.AuditAction;
+import com.eventhub.common.audit.AuditService;
 import com.eventhub.event.entity.Event;
-import com.eventhub.event.repo.EventRepository;
+import com.eventhub.event.entity.EventStatus;
+import com.eventhub.notification.NotificationService;
 import com.eventhub.registration.entity.Registration;
 import com.eventhub.registration.entity.RegistrationStatus;
-import com.eventhub.registration.event.RegistrationCreatedEvent;
 import com.eventhub.registration.repo.RegistrationRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 
-/**
- * Facade đôn waitlist khi có chỗ trống (cancel / expire / scheduler).
- */
+/** BR-08: đôn danh sách chờ ngay khi có chỗ trống (hủy vé, hết hạn giữ chỗ, tăng sức chứa, job định kỳ). */
 @Service
 @RequiredArgsConstructor
 public class WaitlistPromotionService {
 
-    private final EventRepository eventRepository;
     private final RegistrationRepository registrationRepository;
     private final RegistrationStateMachine stateMachine;
-    private final ApplicationEventPublisher eventPublisher;
+    private final NotificationService notificationService;
+    private final AuditService auditService;
     private final Clock appClock;
 
     /**
-     * Caller phải đang trong transaction; event nên đã bị lock nếu cần.
+     * Lấp đầy mọi chỗ trống hiện có.
+     *
+     * @param event sự kiện đã được khóa ({@code findByIdForUpdate}) trong transaction hiện tại
+     * @return số người được đôn
      */
-    @Transactional
-    public void promoteNextIfPossible(Long eventId) {
-        Event event = eventRepository.findByIdForUpdate(eventId).orElse(null);
-        if (event == null) {
-            return;
-        }
-        long seatsUsed = registrationRepository.countSeatsUsed(eventId);
-        if (seatsUsed >= event.getCapacity()) {
-            return;
-        }
-
-        List<Registration> waitlisted = registrationRepository.findWaitlistedFifo(eventId);
-        if (waitlisted.isEmpty()) {
-            return;
-        }
-
-        Registration next = waitlisted.get(0);
-        next = registrationRepository.findByIdForUpdate(next.getId()).orElse(null);
-        if (next == null || next.getStatus() != RegistrationStatus.WAITLISTED) {
-            return;
-        }
-
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int fillFreeSeats(Event event) {
         Instant now = Instant.now(appClock);
-        boolean paid = event.getTicketPrice() != null && event.getTicketPrice() > 0;
-        if (paid) {
-            stateMachine.assertTransition(RegistrationStatus.WAITLISTED, RegistrationStatus.PENDING_PAYMENT);
-            next.setStatus(RegistrationStatus.PENDING_PAYMENT);
-            next.setHoldExpiresAt(holdExpiresAt(now, event));
-            next.markActive();
-        } else {
-            stateMachine.assertTransition(RegistrationStatus.WAITLISTED, RegistrationStatus.CONFIRMED);
-            next.setStatus(RegistrationStatus.CONFIRMED);
-            next.setHoldExpiresAt(null);
-            next.markActive();
+        boolean stillOpen = event.getStatus() == EventStatus.PUBLISHED || event.getStatus() == EventStatus.HIDDEN;
+        if (!stillOpen || !now.isBefore(event.getStartAt())) {
+            return 0;
         }
-        registrationRepository.save(next);
-
-        eventPublisher.publishEvent(new RegistrationCreatedEvent(
-                next.getId(),
-                next.getUser().getEmail(),
-                next.getCode(),
-                event.getTitle(),
-                next.getStatus()));
+        registrationRepository.flush();
+        long free = event.getCapacity() - registrationRepository.countSeatsUsed(event.getId());
+        if (free <= 0) {
+            return 0;
+        }
+        List<Registration> next = registrationRepository.findWaitlistedFifoForUpdate(
+                event.getId(), PageRequest.of(0, (int) Math.min(free, Integer.MAX_VALUE)));
+        next.forEach(reg -> promote(reg, event, now));
+        return next.size();
     }
 
-    private Instant holdExpiresAt(Instant now, Event event) {
-        Instant byHold = now.plus(event.getHoldHours(), ChronoUnit.HOURS);
-        Instant start = event.getStartAt();
-        return byHold.isBefore(start) ? byHold : start;
+    private void promote(Registration reg, Event event, Instant now) {
+        RegistrationSnapshot before = RegistrationSnapshot.of(reg);
+        boolean paid = reg.getAmountDue() > 0;
+        RegistrationStatus to = paid ? RegistrationStatus.PENDING_PAYMENT : RegistrationStatus.CONFIRMED;
+        stateMachine.assertTransition(reg.getStatus(), to);
+        reg.setStatus(to);
+        reg.setHoldExpiresAt(paid ? HoldPolicy.expiresAt(now, event) : null);
+        registrationRepository.save(reg);
+        auditService.record(AuditAction.PROMOTE_REGISTRATION, "REGISTRATION", reg.getId(),
+                before, RegistrationSnapshot.of(reg));
+        notificationService.promotedFromWaitlist(reg);
     }
 }

@@ -1,7 +1,7 @@
 package com.eventhub.storage;
 
-import com.eventhub.common.exception.BusinessException;
-import com.eventhub.common.msg.MsgCode;
+import com.eventhub.common.exception.FieldValidationException;
+import com.eventhub.common.validation.ValidationRules;
 import com.eventhub.config.AppProperties;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -12,15 +12,13 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class LocalStorageService implements StorageService {
 
-    private static final Set<String> ALLOWED = Set.of("image/jpeg", "image/png", "image/webp", "image/gif");
+    private static final long MAX_BYTES = 2L * 1024 * 1024;
 
     private final AppProperties appProperties;
     private Path root;
@@ -33,25 +31,35 @@ public class LocalStorageService implements StorageService {
 
     @Override
     public String storeCover(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            throw new BusinessException(MsgCode.MSG_28);
-        }
-        String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED.contains(contentType)) {
-            throw new BusinessException(MsgCode.MSG_28);
-        }
-        String ext = extension(file.getOriginalFilename(), contentType);
-        String relative = "covers/" + UUID.randomUUID() + ext;
-        Path target = root.resolve(relative).normalize();
-        if (!target.startsWith(root)) {
-            throw new BusinessException(MsgCode.MSG_28);
+        if (file == null || file.isEmpty() || file.getSize() >= MAX_BYTES) {
+            throw invalidCover();
         }
         try {
-            Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
+            byte[] content = file.getBytes();
+            return write(content, detectExtension(content));
         } catch (IOException e) {
             throw new IllegalStateException("Failed to store cover", e);
         }
-        return relative.replace('\\', '/');
+    }
+
+    @Override
+    public String copyCover(String relativePath) {
+        if (!StringUtils.hasText(relativePath)) {
+            return null;
+        }
+        Path source = root.resolve(relativePath).normalize();
+        if (!source.startsWith(root) || !Files.isRegularFile(source)) {
+            return null;
+        }
+        try {
+            byte[] content = Files.readAllBytes(source);
+            return write(content, detectExtension(content));
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to copy cover", e);
+        } catch (FieldValidationException e) {
+            // Ảnh cũ định dạng webp/gif từ trước khi siết quy tắc: không nhân bản
+            return null;
+        }
     }
 
     @Override
@@ -70,17 +78,36 @@ public class LocalStorageService implements StorageService {
         }
     }
 
-    private String extension(String original, String contentType) {
-        String cleaned = StringUtils.cleanPath(original == null ? "" : original);
-        int dot = cleaned.lastIndexOf('.');
-        if (dot >= 0 && dot < cleaned.length() - 1) {
-            return cleaned.substring(dot).toLowerCase();
+    private String write(byte[] content, String extension) throws IOException {
+        String relative = "covers/" + UUID.randomUUID() + extension;
+        Files.write(root.resolve(relative), content);
+        return relative;
+    }
+
+    /** Nhận dạng theo nội dung file; không tin tên file và content-type do trình duyệt gửi. */
+    private static String detectExtension(byte[] content) {
+        if (startsWith(content, 0xFF, 0xD8, 0xFF)) {
+            return ".jpg";
         }
-        return switch (contentType) {
-            case "image/png" -> ".png";
-            case "image/webp" -> ".webp";
-            case "image/gif" -> ".gif";
-            default -> ".jpg";
-        };
+        if (startsWith(content, 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A)) {
+            return ".png";
+        }
+        throw invalidCover();
+    }
+
+    private static boolean startsWith(byte[] content, int... signature) {
+        if (content.length < signature.length) {
+            return false;
+        }
+        for (int i = 0; i < signature.length; i++) {
+            if ((content[i] & 0xFF) != signature[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static FieldValidationException invalidCover() {
+        return new FieldValidationException("file", ValidationRules.COVER_MESSAGE);
     }
 }

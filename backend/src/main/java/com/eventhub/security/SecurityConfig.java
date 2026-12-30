@@ -57,7 +57,8 @@ public class SecurityConfig {
                                 "/api/v1/categories",
                                 "/api/v1/events",
                                 "/api/v1/events/**",
-                                "/api/v1/home"
+                                "/api/v1/home",
+                                "/api/v1/settings/organization"
                         ).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/cashier/**").hasRole("CASHIER")

@@ -1,7 +1,7 @@
 import { Button, Empty } from 'antd'
 
 export function EmptyState({
-  description = 'Không tìm thấy dữ liệu phù hợp',
+  description = 'Chưa có dữ liệu',
   actionLabel,
   onAction,
 }: {
@@ -10,12 +10,8 @@ export function EmptyState({
   onAction?: () => void
 }) {
   return (
-    <Empty description={description}>
-      {actionLabel && onAction ? (
-        <Button type="primary" onClick={onAction}>
-          {actionLabel}
-        </Button>
-      ) : null}
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={description}>
+      {actionLabel && onAction ? <Button onClick={onAction}>{actionLabel}</Button> : null}
     </Empty>
   )
 }

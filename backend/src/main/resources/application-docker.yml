@@ -7,7 +7,7 @@ spring:
 
 app:
   jwt:
-    secret: ${APP_JWT_SECRET:eventhub-dev-secret-change-me-must-be-at-least-256-bits-long!!}
+    secret: ${APP_JWT_SECRET:}
   cors:
     origins: ${APP_CORS_ORIGINS:http://localhost:5173}
   upload:

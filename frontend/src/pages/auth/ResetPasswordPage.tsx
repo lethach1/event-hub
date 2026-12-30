@@ -1,22 +1,28 @@
-import { Button, Card, Form, Input, Result } from 'antd'
+import { Button, Form, Input, Result } from 'antd'
+import { useMutation } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { useState } from 'react'
 import { authApi } from '../../api/auth'
-import { passwordRule } from '../../utils/validation'
-import { showApiError } from '../../utils/error'
+import { PageHeader } from '../../components/PageHeader'
+import type { ResetPasswordPayload } from '../../types/user'
+import { showFormError } from '../../utils/error'
+import { confirmPasswordRules, passwordRules } from '../../utils/validation'
 
 export function ResetPasswordPage() {
   const { token = '' } = useParams()
-  const [done, setDone] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [form] = Form.useForm<Omit<ResetPasswordPayload, 'token'>>()
+  const reset = useMutation({
+    mutationFn: authApi.resetPassword,
+    onError: (e) => showFormError(form, e),
+  })
 
-  if (done) {
+  if (reset.isSuccess) {
     return (
       <Result
         status="success"
-        title="Đặt lại mật khẩu thành công"
+        title="Đã đặt lại mật khẩu"
+        subTitle="Mời bạn đăng nhập bằng mật khẩu mới."
         extra={
-          <Link to="/dang-nhap">
+          <Link to="/login">
             <Button type="primary">Đăng nhập</Button>
           </Link>
         }
@@ -25,46 +31,27 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <div style={{ maxWidth: 420, margin: '48px auto' }}>
-      <Card title="Đặt lại mật khẩu">
-        <Form
-          layout="vertical"
-          onFinish={async (values) => {
-            setLoading(true)
-            try {
-              await authApi.resetPassword(token, values.newPassword)
-              setDone(true)
-            } catch (e) {
-              showApiError(e)
-            } finally {
-              setLoading(false)
-            }
-          }}
+    <div className="panel form-narrow">
+      <PageHeader title="Đặt lại mật khẩu" />
+      <Form form={form} layout="vertical" requiredMark={false} onFinish={(v) => reset.mutate({ token, ...v })}>
+        <Form.Item name="newPassword" label="Mật khẩu mới" rules={passwordRules} extra="Từ 8 ký tự, có cả chữ và số">
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        <Form.Item
+          name="confirmPassword"
+          label="Nhập lại mật khẩu mới"
+          dependencies={['newPassword']}
+          rules={confirmPasswordRules('newPassword')}
         >
-          <Form.Item name="newPassword" label="Mật khẩu mới" rules={[{ required: true }, passwordRule]}>
-            <Input.Password />
-          </Form.Item>
-          <Form.Item
-            name="confirm"
-            label="Nhập lại"
-            dependencies={['newPassword']}
-            rules={[
-              { required: true },
-              ({ getFieldValue }) => ({
-                validator(_, value) {
-                  if (!value || getFieldValue('newPassword') === value) return Promise.resolve()
-                  return Promise.reject(new Error('Mật khẩu không khớp'))
-                },
-              }),
-            ]}
-          >
-            <Input.Password />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" block loading={loading}>
-            Lưu mật khẩu
-          </Button>
-        </Form>
-      </Card>
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" block loading={reset.isPending}>
+          Lưu mật khẩu
+        </Button>
+      </Form>
+      <p style={{ marginBottom: 0 }}>
+        <Link to="/forgot-password">Gửi lại link mới</Link>
+      </p>
     </div>
   )
 }

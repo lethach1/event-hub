@@ -1,6 +1,9 @@
 package com.eventhub.reputation;
 
-import com.eventhub.notification.EmailService;
+import com.eventhub.common.audit.AuditAction;
+import com.eventhub.common.audit.AuditService;
+import com.eventhub.common.util.TimeUtils;
+import com.eventhub.notification.NotificationService;
 import com.eventhub.registration.entity.Registration;
 import com.eventhub.reputation.entity.ReputationLog;
 import com.eventhub.reputation.repo.ReputationLogRepository;
@@ -14,16 +17,22 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.Collections;
+import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
 public class ReputationNoShowHandler implements NoShowHandler {
 
+    private static final int NOSHOW_LIMIT = 3;
+    private static final int WINDOW_DAYS = 90;
+    private static final int BLOCK_DAYS = 30;
+
     private final UserRepository userRepository;
     private final ReputationLogRepository reputationLogRepository;
-    private final EmailService emailService;
+    private final NotificationService notificationService;
+    private final AuditService auditService;
     private final Clock appClock;
 
     @Override
@@ -35,33 +44,26 @@ public class ReputationNoShowHandler implements NoShowHandler {
             return;
         }
 
-        User user = userRepository.findById(registration.getUser().getId()).orElse(null);
-        if (user == null) {
-            return;
-        }
+        User user = userRepository.findByIdForUpdate(registration.getUser().getId()).orElseThrow();
+        user.setReputationPoint(user.getReputationPoint() - 1);
 
-        int points = user.getReputationPoint() == null ? 0 : user.getReputationPoint();
-        user.setReputationPoint(points - 1);
+        ReputationLog entry = new ReputationLog();
+        entry.setUserId(user.getId());
+        entry.setRegistrationId(registration.getId());
+        entry.setPointChange(-1);
+        entry.setReason("NOSHOW:" + registration.getCode());
+        reputationLogRepository.saveAndFlush(entry);
 
-        ReputationLog log = new ReputationLog();
-        log.setUserId(user.getId());
-        log.setRegistrationId(registration.getId());
-        log.setPointChange(-1);
-        log.setReason("NOSHOW:" + registration.getCode());
-        reputationLogRepository.save(log);
-
-        Instant since = Instant.now(appClock).minus(90, ChronoUnit.DAYS);
-        long noshows = reputationLogRepository.countNoShowPenaltiesSince(user.getId(), since);
-        if (noshows >= 3) {
-            LocalDate today = LocalDate.now(appClock.withZone(ZoneId.of("Asia/Ho_Chi_Minh")));
-            user.setBlockedUntil(today.plusDays(30));
+        Instant since = Instant.now(appClock).minus(WINDOW_DAYS, ChronoUnit.DAYS);
+        long noShows = reputationLogRepository.countNoShowPenaltiesSince(user.getId(), since);
+        if (noShows >= NOSHOW_LIMIT) {
+            LocalDate previous = user.getBlockedUntil();
+            LocalDate until = TimeUtils.today(appClock).plusDays(BLOCK_DAYS);
+            user.setBlockedUntil(until);
+            auditService.record(AuditAction.BLOCK_REGISTRATION, "USER", user.getId(),
+                    Collections.singletonMap("blockedUntil", previous), Map.of("blockedUntil", until));
+            notificationService.registrationBlocked(user, registration, noShows, until);
         }
         userRepository.save(user);
-
-        emailService.sendNoShowPenalty(
-                user.getEmail(),
-                registration.getCode(),
-                event.getTitle(),
-                user.getReputationPoint());
     }
 }

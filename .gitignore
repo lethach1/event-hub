@@ -1,0 +1,3 @@
+# Chứa mật khẩu hoặc dữ liệu thật, không đưa lên Git
+.env
+sao-luu*.sql

@@ -1,123 +1,197 @@
-import { Alert, Button, Card, Input, Space, Statistic, Typography } from 'antd'
+import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled } from '@ant-design/icons'
+import { Alert, Button, Input } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
 import { Html5Qrcode } from 'html5-qrcode'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import { checkinApi } from '../../api/checkin'
+import { NotFoundPage } from '../../components/NotFoundPage'
 import { PageHeader } from '../../components/PageHeader'
-import { showApiError } from '../../utils/error'
-import type { ScanResult } from '../../types/checkin'
+import type { ApiError } from '../../types/api'
+import { createRepeatFilter } from './repeatFilter'
+import { scanTone, type ScanTone } from './scanTone'
 
-function resultTone(code?: string): 'success' | 'warning' | 'error' | 'info' {
-  if (code === 'MSG-30') return 'success'
-  if (code === 'MSG-31') return 'warning'
-  if (code?.startsWith('MSG-3')) return 'error'
-  return 'info'
+const READER_ID = 'qr-reader'
+const RESULT_MS = 3000
+/** Mã phải rời khung hình chừng này thì camera mới nhận lại. */
+const REPEAT_MS = 2000
+
+interface ScanOutcome {
+  tone: ScanTone
+  message: string
+  attendeeName?: string
+  code?: string
+}
+
+const toneIcons: Record<ScanTone, React.ReactNode> = {
+  success: <CheckCircleFilled />,
+  warning: <ExclamationCircleFilled />,
+  error: <CloseCircleFilled />,
 }
 
 export function CheckinScanPage() {
-  const { eventId = '' } = useParams()
-  const id = Number(eventId)
-  const qc = useQueryClient()
-  const [manual, setManual] = useState('')
-  const [last, setLast] = useState<ScanResult | null>(null)
-  const scannerRef = useRef<Html5Qrcode | null>(null)
-  const boxId = 'qr-reader'
+  const eventId = Number(useParams().eventId)
+  if (!Number.isInteger(eventId) || eventId <= 0) return <NotFoundPage message="Không tìm thấy sự kiện này." />
+  return <Scanner key={eventId} eventId={eventId} />
+}
 
-  const { data: stats } = useQuery({
-    queryKey: ['checkin-stats', id],
-    queryFn: () => checkinApi.stats(id),
-    enabled: Number.isFinite(id),
+function Scanner({ eventId }: { eventId: number }) {
+  const queryClient = useQueryClient()
+  const [manual, setManual] = useState('')
+  const [outcome, setOutcome] = useState<ScanOutcome | null>(null)
+  /** Khóa từ lúc gửi mã đến khi khung quét mở lại, vì camera đọc cùng một mã nhiều lần mỗi giây. */
+  const busy = useRef(false)
+  const [repeats] = useState(() => createRepeatFilter(REPEAT_MS))
+
+  const { data: events } = useQuery({ queryKey: ['checkin-events'], queryFn: checkinApi.events })
+  const stats = useQuery({
+    queryKey: ['checkin-stats', eventId],
+    queryFn: () => checkinApi.stats(eventId),
     refetchInterval: 5000,
   })
 
-  const scanMut = useMutation({
-    mutationFn: (value: string) => checkinApi.scan(id, value.trim()),
-    onSuccess: (res) => {
-      setLast(res)
-      qc.invalidateQueries({ queryKey: ['checkin-stats', id] })
-      setTimeout(() => setLast(null), 3000)
+  const { mutate, isPending } = useMutation({
+    mutationFn: (value: string) => checkinApi.scan(eventId, value),
+    onSuccess: (res) =>
+      setOutcome({
+        tone: scanTone(res.messageCode),
+        message: res.message,
+        attendeeName: res.attendeeName,
+        code: res.code,
+      }),
+    onError: (e) => {
+      const error = e as unknown as ApiError
+      const ticket = error.data as { attendeeName?: string; code?: string } | null | undefined
+      setOutcome({
+        tone: scanTone(error.code),
+        message: error.message,
+        attendeeName: ticket?.attendeeName,
+        code: ticket?.code,
+      })
+      // Không tới được máy chủ thì vé chưa được xử lý, phải quét lại được ngay.
+      if (error.status == null || error.status >= 500) repeats.reset()
     },
-    onError: (err) => {
-      const e = err as { code?: string; message?: string }
-      setLast({ messageCode: e.code || 'ERR', message: e.message || 'Lỗi quét' })
-      setTimeout(() => setLast(null), 3000)
-      showApiError(err)
+    onSettled: () => {
+      setManual('')
+      queryClient.invalidateQueries({ queryKey: ['checkin-stats', eventId] })
     },
   })
 
+  const submit = useCallback(
+    (raw: string) => {
+      const value = raw.trim()
+      if (!value || busy.current) return
+      busy.current = true
+      mutate(value)
+    },
+    [mutate],
+  )
+
+  const onDecode = useCallback(
+    (raw: string) => {
+      if (!repeats.isRepeat(raw.trim(), Date.now())) submit(raw)
+    },
+    [repeats, submit],
+  )
+
+  const reopen = useCallback(() => {
+    busy.current = false
+    setOutcome(null)
+  }, [])
+
   useEffect(() => {
-    let cancelled = false
-    const start = async () => {
-      try {
-        const scanner = new Html5Qrcode(boxId)
-        scannerRef.current = scanner
-        await scanner.start(
-          { facingMode: 'environment' },
-          { fps: 8, qrbox: { width: 240, height: 240 } },
-          (decoded) => {
-            if (!scanMut.isPending) scanMut.mutate(decoded)
-          },
-          () => undefined,
-        )
-      } catch {
-        // camera optional — manual input still works
-      }
-    }
-    if (!cancelled) void start()
-    return () => {
-      cancelled = true
-      const s = scannerRef.current
-      scannerRef.current = null
-      if (s?.isScanning) {
-        void s.stop().catch(() => undefined)
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
+    if (!outcome) return
+    const timer = setTimeout(reopen, RESULT_MS)
+    return () => clearTimeout(timer)
+  }, [outcome, reopen])
+
+  const cameraFailed = useCamera(onDecode)
+  const title = events?.find((e) => e.id === eventId)?.title
+
+  if ((stats.error as unknown as ApiError | null)?.status === 404) {
+    return <NotFoundPage message="Không tìm thấy sự kiện này." />
+  }
 
   return (
-    <div style={{ maxWidth: 480, margin: '0 auto' }}>
-      <PageHeader title="Quét QR check-in" />
-      <Space style={{ width: '100%', marginBottom: 16 }} size="large">
-        <Statistic title="Đã check-in" value={stats?.checkedIn ?? 0} />
-        <Statistic title="Dự kiến" value={stats?.totalExpected ?? 0} />
-      </Space>
+    <div className="scan-page">
+      <PageHeader title="Check-in" subtitle={title} extra={<Link to="/check-in">Đổi sự kiện</Link>} />
+      <div className="stat" style={{ marginBottom: 16 }} aria-live="polite">
+        <span>Đã check-in / tổng vé hợp lệ</span>
+        <strong>{stats.data ? `${stats.data.checkedIn} / ${stats.data.totalExpected}` : '—'}</strong>
+      </div>
 
-      <Card style={{ marginBottom: 16 }}>
-        <div id={boxId} style={{ width: '100%' }} />
-        <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-          Nếu camera không mở được, nhập mã thủ công bên dưới.
-        </Typography.Paragraph>
-      </Card>
+      <div className="scan-stage">
+        <div id={READER_ID} />
+        {cameraFailed ? (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ margin: 16 }}
+            title="Không mở được camera"
+            description="Cấp quyền camera cho trang này rồi tải lại, hoặc nhập mã vé ở ô bên dưới."
+          />
+        ) : null}
+        {outcome ? (
+          <div className={`scan-result scan-${outcome.tone}`} role="alert">
+            {toneIcons[outcome.tone]}
+            <strong>{outcome.message}</strong>
+            {outcome.attendeeName ? <span className="scan-name">{outcome.attendeeName}</span> : null}
+            {outcome.code ? <span className="mono">{outcome.code}</span> : null}
+            <Button onClick={reopen}>Quét vé tiếp theo</Button>
+          </div>
+        ) : null}
+      </div>
 
-      <Space.Compact style={{ width: '100%', marginBottom: 16 }}>
+      <form
+        style={{ display: 'flex', gap: 8 }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit(manual)
+        }}
+      >
         <Input
           value={manual}
-          placeholder="Nhập mã vé / QR token"
+          aria-label="Mã vé"
+          placeholder="Nhập mã vé"
+          autoComplete="off"
+          autoCapitalize="characters"
           onChange={(e) => setManual(e.target.value)}
-          onPressEnter={() => manual.trim() && scanMut.mutate(manual)}
         />
-        <Button type="primary" loading={scanMut.isPending} onClick={() => manual.trim() && scanMut.mutate(manual)}>
-          Check-in
+        <Button type="primary" htmlType="submit" loading={isPending} disabled={!manual.trim() || outcome != null}>
+          {isPending ? 'Đang xử lý…' : 'Check-in'}
         </Button>
-      </Space.Compact>
-
-      {last ? (
-        <Alert
-          showIcon
-          type={resultTone(last.messageCode)}
-          message={last.message}
-          description={
-            <div>
-              <div>{last.attendeeName}</div>
-              <div>{last.code}</div>
-              <div>{last.messageCode}</div>
-            </div>
-          }
-          style={{ fontSize: 18 }}
-        />
-      ) : null}
+      </form>
     </div>
   )
+}
+
+/** Mở camera sau khi vào trang, trả về true nếu không mở được. */
+function useCamera(onDecode: (text: string) => void): boolean {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let disposed = false
+    const reader = new Html5Qrcode(READER_ID)
+    // StrictMode gắn effect hai lần: chờ một nhịp để lần gắn bị hủy không kịp mở camera.
+    const started = Promise.resolve().then(async () => {
+      if (disposed) return
+      try {
+        await reader.start(
+          { facingMode: 'environment' },
+          { fps: 8, qrbox: { width: 240, height: 240 } },
+          onDecode,
+          undefined,
+        )
+        setFailed(false)
+      } catch {
+        if (!disposed) setFailed(true)
+      }
+    })
+    return () => {
+      disposed = true
+      void started.then(() => (reader.isScanning ? reader.stop() : undefined)).catch(() => undefined)
+    }
+  }, [onDecode])
+
+  return failed
 }

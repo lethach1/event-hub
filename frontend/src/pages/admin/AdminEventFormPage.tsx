@@ -1,466 +1,534 @@
 import {
+  Alert,
   Button,
-  Card,
   Col,
   DatePicker,
-  Divider,
   Form,
   Input,
   InputNumber,
-  Modal,
+  Radio,
   Row,
   Select,
   Space,
   Switch,
-  Tabs,
-  Typography,
   Upload,
   message,
 } from 'antd'
-import {
-  CalendarOutlined,
-  InfoCircleOutlined,
-  SafetyCertificateOutlined,
-  TagsOutlined,
-} from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { adminApi } from '../../api/admin'
 import { categoriesApi } from '../../api/categories'
+import { CancelEventModal } from '../../components/CancelEventModal'
+import { EventCover } from '../../components/EventCover'
+import { NotFoundPage } from '../../components/NotFoundPage'
 import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
 import { EventStatusTag } from '../../components/StatusTag'
-import { dayjs, toIso } from '../../utils/datetime'
-import { fileUrl } from '../../utils/fileUrl'
-import { showApiError } from '../../utils/error'
-import type { EventFormPayload } from '../../types/event'
+import type { EventDetail, EventFormPayload } from '../../types/event'
+import { toIso, toPicker, type dayjs } from '../../utils/datetime'
+import { showApiError, showFormError } from '../../utils/error'
+import { formatLabels, toOptions } from '../../utils/labels'
+import { moneyInputProps } from '../../utils/moneyInput'
+
+const COVER_MESSAGE = 'Ảnh bìa là JPG hoặc PNG, dưới 2 MB'
+const NOT_FOUND = 'Không tìm thấy sự kiện này.'
+
+type TimeField = 'startAt' | 'endAt' | 'registerOpenAt' | 'registerCloseAt'
+type FormValues = Omit<EventFormPayload, TimeField> & Record<TimeField, dayjs.Dayjs | null | undefined>
+
+const defaults: Partial<FormValues> = {
+  format: 'OFFLINE',
+  ticketPrice: 0,
+  holdHours: 48,
+  waitlistEnabled: true,
+  reminderEnabled: true,
+  reminderHours1: 24,
+  selfCancelEnabled: true,
+  selfCancelBeforeHours: 0,
+  checkinOpenMinutes: 60,
+  feedbackEnabled: true,
+  noshowPenaltyEnabled: true,
+}
 
 export function AdminEventFormPage() {
   const { id } = useParams()
-  const isNew = id === 'new'
-  const eventId = isNew ? null : Number(id)
-  const [form] = Form.useForm()
+  if (id === 'new') return <EventForm key="new" />
+  const eventId = Number(id)
+  if (!Number.isInteger(eventId) || eventId <= 0) return <NotFoundPage message={NOT_FOUND} />
+  return <EditEvent key={eventId} eventId={eventId} />
+}
+
+/** Tách khỏi cache của các trang khác và không giữ lại: form phải mở từ bản mới nhất, nếu không sẽ lưu đè bản cũ. */
+const formQuery = (eventId: number) => ({
+  queryKey: ['admin-event-form', eventId],
+  queryFn: () => adminApi.events.detail(eventId),
+})
+
+function EditEvent({ eventId }: { eventId: number }) {
+  const query = useQuery({ ...formQuery(eventId), gcTime: 0 })
+  return (
+    <PageState query={query} notFound={NOT_FOUND}>
+      {(event) => <EventForm event={event} />}
+    </PageState>
+  )
+}
+
+function toFormValues(event: EventDetail): Partial<FormValues> {
+  return {
+    title: event.title,
+    description: event.description ?? undefined,
+    categoryId: event.categoryId,
+    format: event.format,
+    location: event.location ?? undefined,
+    onlineLink: event.onlineLink ?? undefined,
+    startAt: toPicker(event.startAt),
+    endAt: toPicker(event.endAt),
+    registerOpenAt: toPicker(event.registerOpenAt),
+    registerCloseAt: toPicker(event.registerCloseAt),
+    ticketPrice: event.ticketPrice,
+    capacity: event.capacity,
+    holdHours: event.holdHours,
+    waitlistEnabled: event.waitlistEnabled,
+    reminderEnabled: event.reminderEnabled,
+    reminderHours1: event.reminderHours1,
+    reminderHours2: event.reminderHours2,
+    selfCancelEnabled: event.selfCancelEnabled,
+    selfCancelBeforeHours: event.selfCancelBeforeHours,
+    checkinOpenMinutes: event.checkinOpenMinutes,
+    feedbackEnabled: event.feedbackEnabled,
+    noshowPenaltyEnabled: event.noshowPenaltyEnabled,
+  }
+}
+
+/** Hạn đăng ký đang theo mặc định "bằng giờ bắt đầu" và chưa bị sửa: để server tự dời theo giờ bắt đầu mới. */
+function followsStart(event: EventDetail | undefined, registerCloseAt: dayjs.Dayjs | null | undefined): boolean {
+  return Boolean(
+    event?.registerCloseAt &&
+      event.registerCloseAt === event.startAt &&
+      registerCloseAt?.isSame(toPicker(event.registerCloseAt), 'minute'),
+  )
+}
+
+function toPayload(values: FormValues, event?: EventDetail): EventFormPayload {
+  return {
+    ...values,
+    startAt: toIso(values.startAt)!,
+    endAt: toIso(values.endAt)!,
+    registerOpenAt: toIso(values.registerOpenAt) ?? null,
+    registerCloseAt: followsStart(event, values.registerCloseAt) ? undefined : (toIso(values.registerCloseAt) ?? null),
+    reminderHours2: values.reminderHours2 ?? null,
+  }
+}
+
+function EventForm({ event }: { event?: EventDetail }) {
+  const [form] = Form.useForm<FormValues>()
   const navigate = useNavigate()
-  const qc = useQueryClient()
+  const queryClient = useQueryClient()
   const [cancelOpen, setCancelOpen] = useState(false)
-  const format = Form.useWatch('format', form)
+  const format = Form.useWatch('format', form) ?? event?.format ?? 'OFFLINE'
+  const reminderEnabled = Form.useWatch('reminderEnabled', form)
+  const selfCancelEnabled = Form.useWatch('selfCancelEnabled', form)
+  const price = Form.useWatch('ticketPrice', form) ?? 0
+
+  const closed = event?.status === 'COMPLETED' || event?.status === 'CANCELLED'
+  const locked = event?.hasRegistrations ?? false
 
   const { data: categories } = useQuery({ queryKey: ['categories'], queryFn: categoriesApi.list })
-  const { data: event } = useQuery({
-    queryKey: ['admin-event', eventId],
-    queryFn: () => adminApi.events.detail(eventId!),
-    enabled: eventId != null && Number.isFinite(eventId),
+  const categoryOptions = (categories ?? []).map((c) => ({ value: c.id, label: c.name }))
+  // Danh mục đã bị ẩn không chọn được cho sự kiện mới, nhưng sự kiện đang dùng vẫn phải hiện đúng tên.
+  if (event?.categoryId && categories && !categories.some((c) => c.id === event.categoryId)) {
+    categoryOptions.push({ value: event.categoryId, label: `${event.categoryName} (đang ẩn)` })
+  }
+
+  const save = useMutation({
+    mutationFn: (values: FormValues) =>
+      event ? adminApi.events.update(event.id, toPayload(values, event)) : adminApi.events.create(toPayload(values)),
+    onSuccess: (saved) => {
+      message.success('Đã lưu')
+      queryClient.setQueryData(['admin-event-form', saved.id], saved)
+      queryClient.invalidateQueries({ queryKey: ['admin-events'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-event', saved.id] })
+      queryClient.invalidateQueries({ queryKey: ['event', saved.id] })
+      if (event) form.setFieldsValue(toFormValues(saved))
+      else navigate(`/admin/events/${saved.id}`, { replace: true })
+    },
+    onError: (e) => showFormError(form, e),
+  })
+  const publish = useMutation({
+    mutationFn: async () => {
+      // Lưu những gì đang có trên form trước, để bản được đăng đúng là bản đang nhìn thấy.
+      const values = await form.validateFields()
+      await adminApi.events.update(event!.id, toPayload(values, event))
+      return adminApi.events.publish(event!.id)
+    },
+    onSuccess: (saved) => {
+      message.success('Đã đăng sự kiện')
+      queryClient.setQueryData(['admin-event-form', saved.id], saved)
+      queryClient.invalidateQueries({ queryKey: ['admin-events'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-event', saved.id] })
+      form.setFieldsValue(toFormValues(saved))
+    },
+    onError: (e) => {
+      if ('errorFields' in e) message.error('Còn trường chưa hợp lệ, xem các ô viền đỏ')
+      else showFormError(form, e)
+    },
   })
 
-  const locked = (event?.seatsUsed ?? 0) > 0
+  return (
+    <div style={{ maxWidth: 960 }}>
+      <PageHeader
+        title={event ? event.title : 'Tạo sự kiện'}
+        subtitle={event ? undefined : 'Sự kiện được lưu ở trạng thái Nháp, chỉ hiện công khai sau khi đăng.'}
+        extra={
+          <Space wrap>
+            {event ? <EventStatusTag status={event.status} /> : null}
+            {event ? (
+              <Link to={`/admin/events/${event.id}/registrations`}>
+                <Button>Người đăng ký</Button>
+              </Link>
+            ) : null}
+            {event && ['DRAFT', 'PUBLISHED', 'HIDDEN'].includes(event.status) ? (
+              <Button danger onClick={() => setCancelOpen(true)}>
+                Hủy sự kiện
+              </Button>
+            ) : null}
+          </Space>
+        }
+      />
+      {closed ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={event?.status === 'CANCELLED' ? 'Sự kiện đã hủy, chỉ xem' : 'Sự kiện đã kết thúc, chỉ xem'}
+          description={event?.cancelReason ? `Lý do hủy: ${event.cancelReason}` : undefined}
+        />
+      ) : locked ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title="Đã có người đăng ký nên giá vé và hình thức bị khóa"
+          description="Đổi thời gian hoặc địa điểm thì hệ thống gửi email báo cho người đã đăng ký."
+        />
+      ) : null}
 
-  useEffect(() => {
-    if (!event) return
-    form.setFieldsValue({
-      ...event,
-      startAt: dayjs(event.startAt),
-      endAt: dayjs(event.endAt),
-      registerOpenAt: event.registerOpenAt ? dayjs(event.registerOpenAt) : undefined,
-      registerCloseAt: event.registerCloseAt ? dayjs(event.registerCloseAt) : undefined,
-    })
-  }, [event, form])
+      <Form<FormValues>
+        form={form}
+        layout="vertical"
+        disabled={closed}
+        initialValues={event ? toFormValues(event) : defaults}
+        scrollToFirstError={{ block: 'center' }}
+        onFinish={(v) => save.mutate(v)}
+      >
+        <Section title="Thông tin">
+          <Form.Item
+            name="title"
+            label="Tiêu đề"
+            rules={[
+              { required: true, whitespace: true, message: 'Tiêu đề từ 5 đến 200 ký tự' },
+              { min: 5, max: 200, message: 'Tiêu đề từ 5 đến 200 ký tự' },
+            ]}
+          >
+            <Input />
+          </Form.Item>
+          <Form.Item name="description" label="Mô tả">
+            <Input.TextArea autoSize={{ minRows: 5, maxRows: 16 }} />
+          </Form.Item>
+          <Row gutter={24}>
+            <Col xs={24} md={12}>
+              <Form.Item name="categoryId" label="Danh mục" rules={[{ required: true, message: 'Chọn danh mục' }]}>
+                <Select placeholder="Chọn danh mục" options={categoryOptions} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="format" label="Hình thức">
+                <Radio.Group disabled={locked || closed} options={toOptions(formatLabels)} />
+              </Form.Item>
+            </Col>
+          </Row>
+          {format === 'ONLINE' ? (
+            <Form.Item
+              name="onlineLink"
+              label="Link online"
+              rules={[
+                { required: true, message: 'Nhập link hợp lệ cho sự kiện online' },
+                { pattern: /^https?:\/\/[^\s/$.?#]\S*$/, message: 'Nhập link hợp lệ cho sự kiện online' },
+                { max: 255, message: 'Link tối đa 255 ký tự' },
+              ]}
+            >
+              <Input type="url" placeholder="https://" />
+            </Form.Item>
+          ) : (
+            <Form.Item
+              name="location"
+              label="Địa điểm"
+              rules={[
+                { required: true, whitespace: true, message: 'Nhập địa điểm cho sự kiện offline' },
+                { max: 255, message: 'Địa điểm tối đa 255 ký tự' },
+              ]}
+            >
+              <Input />
+            </Form.Item>
+          )}
+          {event ? (
+            <CoverField event={event} />
+          ) : (
+            <span className="muted">Ảnh bìa được tải lên sau khi lưu sự kiện lần đầu.</span>
+          )}
+        </Section>
 
-  const saveMut = useMutation({
-    mutationFn: async (values: Record<string, unknown>) => {
-      const payload: EventFormPayload = {
-        title: values.title as string,
-        description: values.description as string | undefined,
-        categoryId: values.categoryId as number,
-        format: values.format as EventFormPayload['format'],
-        location: values.location as string | undefined,
-        onlineLink: values.onlineLink as string | undefined,
-        startAt: toIso(values.startAt as dayjs.Dayjs)!,
-        endAt: toIso(values.endAt as dayjs.Dayjs)!,
-        registerOpenAt: toIso(values.registerOpenAt as dayjs.Dayjs | undefined),
-        registerCloseAt: toIso(values.registerCloseAt as dayjs.Dayjs | undefined),
-        ticketPrice: Number(values.ticketPrice ?? 0),
-        capacity: Number(values.capacity),
-        holdHours: Number(values.holdHours ?? 48),
-        waitlistEnabled: Boolean(values.waitlistEnabled),
-        reminderEnabled: Boolean(values.reminderEnabled),
-        reminderHours1: Number(values.reminderHours1 ?? 24),
-        reminderHours2: values.reminderHours2 != null ? Number(values.reminderHours2) : null,
-        selfCancelEnabled: Boolean(values.selfCancelEnabled),
-        selfCancelBeforeHours: Number(values.selfCancelBeforeHours ?? 0),
-        checkinOpenMinutes: Number(values.checkinOpenMinutes ?? 60),
-        feedbackEnabled: Boolean(values.feedbackEnabled),
-        noshowPenaltyEnabled: Boolean(values.noshowPenaltyEnabled),
-      }
-      if (isNew) return adminApi.events.create(payload)
-      return adminApi.events.update(eventId!, payload)
-    },
-    onSuccess: (res) => {
-      message.success('Đã lưu sự kiện')
-      qc.invalidateQueries({ queryKey: ['admin-events'] })
-      navigate(`/quan-tri/su-kien/${res.id}`)
-    },
-    onError: showApiError,
-  })
+        <Section title="Thời gian">
+          <Row gutter={24}>
+            <TimeItem name="startAt" label="Bắt đầu" rules={[{ required: true, message: 'Chọn giờ bắt đầu' }]} />
+            <TimeItem
+              name="endAt"
+              label="Kết thúc"
+              dependencies={['startAt']}
+              rules={[
+                { required: true, message: 'Chọn giờ kết thúc' },
+                ({ getFieldValue }) => ({
+                  validator: (_, value) => {
+                    const start = getFieldValue('startAt')
+                    return !value || !start || value.isAfter(start)
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('Giờ kết thúc phải sau giờ bắt đầu'))
+                  },
+                }),
+              ]}
+            />
+            <TimeItem name="registerOpenAt" label="Mở đăng ký" extra="Để trống: mở ngay khi đăng sự kiện" />
+            <TimeItem
+              name="registerCloseAt"
+              label="Đóng đăng ký"
+              extra="Để trống: đóng khi sự kiện bắt đầu"
+              dependencies={['startAt', 'registerOpenAt']}
+              rules={[
+                ({ getFieldValue }) => ({
+                  validator: (_, value) => {
+                    const start = getFieldValue('startAt')
+                    const open = getFieldValue('registerOpenAt')
+                    if (value && start && !followsStart(event, value) && value.isAfter(start)) {
+                      return Promise.reject(new Error('Hạn đăng ký không được sau giờ bắt đầu'))
+                    }
+                    if (value && open && !value.isAfter(open)) {
+                      return Promise.reject(new Error('Giờ đóng đăng ký phải sau giờ mở đăng ký'))
+                    }
+                    return Promise.resolve()
+                  },
+                }),
+              ]}
+            />
+          </Row>
+        </Section>
 
-  const cancelMut = useMutation({
-    mutationFn: (reason: string) => adminApi.events.cancel(eventId!, reason),
-    onSuccess: () => {
-      message.success('Đã hủy sự kiện')
-      setCancelOpen(false)
-      qc.invalidateQueries({ queryKey: ['admin-event', eventId] })
-    },
-    onError: showApiError,
-  })
+        <Section title="Vé và chỗ">
+          <Row gutter={24}>
+            <Col xs={24} md={8}>
+              <Form.Item
+                name="ticketPrice"
+                label="Giá vé"
+                extra="0đ là sự kiện miễn phí"
+                rules={[
+                  { required: true, message: 'Nhập giá vé' },
+                  { type: 'integer', min: 0, message: 'Giá vé không được âm' },
+                ]}
+              >
+                <InputNumber<number> {...moneyInputProps} disabled={locked || closed} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={8}>
+              <Form.Item
+                name="capacity"
+                label="Sức chứa"
+                extra={event?.seatsUsed ? `Đang dùng ${event.seatsUsed} chỗ` : undefined}
+                rules={[
+                  { required: true, message: 'Nhập sức chứa' },
+                  { type: 'integer', min: 1, message: 'Sức chứa phải lớn hơn 0' },
+                  {
+                    type: 'integer',
+                    min: event?.seatsUsed ?? 0,
+                    message: `Sức chứa không được nhỏ hơn số chỗ đã đăng ký là ${event?.seatsUsed ?? 0}`,
+                  },
+                ]}
+              >
+                <InputNumber style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={8}>
+              <HoursItem
+                name="holdHours"
+                label="Thời gian giữ chỗ"
+                extra="Chỉ áp dụng sự kiện có phí"
+                message="Thời gian giữ chỗ từ 1 đến 168 giờ"
+              />
+            </Col>
+          </Row>
+          <SwitchItem name="waitlistEnabled" label="Bật danh sách chờ khi hết chỗ" />
+        </Section>
 
-  const coverMut = useMutation({
-    mutationFn: (file: File) => adminApi.events.cover(eventId!, file),
-    onSuccess: () => {
-      message.success('Đã cập nhật ảnh bìa')
-      qc.invalidateQueries({ queryKey: ['admin-event', eventId] })
+        <Section title="Chính sách">
+          <Row gutter={24}>
+            <Col xs={24} md={12}>
+              <SwitchItem name="selfCancelEnabled" label="Cho phép người tham gia tự hủy" />
+              <Form.Item
+                name="selfCancelBeforeHours"
+                label="Hạn chót tự hủy"
+                extra="Số giờ trước giờ bắt đầu; 0 là hủy được đến lúc bắt đầu"
+                rules={[
+                  { required: true, message: 'Nhập hạn chót tự hủy' },
+                  { type: 'integer', min: 0, message: 'Hạn chót tự hủy không được âm' },
+                ]}
+              >
+                <InputNumber suffix="giờ" disabled={closed || !selfCancelEnabled} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item
+                name="checkinOpenMinutes"
+                label="Mở check-in trước giờ bắt đầu"
+                rules={[
+                  { required: true, message: 'Nhập số phút mở check-in' },
+                  { type: 'integer', min: 0, message: 'Số phút mở check-in không được âm' },
+                ]}
+              >
+                <InputNumber suffix="phút" style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <SwitchItem name="reminderEnabled" label="Gửi email nhắc lịch" />
+              <HoursItem
+                name="reminderHours1"
+                label="Nhắc trước"
+                message="Mốc nhắc từ 1 đến 168 giờ"
+                disabled={closed || !reminderEnabled}
+              />
+              <HoursItem
+                name="reminderHours2"
+                label="Mốc nhắc thứ hai (không bắt buộc)"
+                message="Mốc nhắc từ 1 đến 168 giờ"
+                optional
+                disabled={closed || !reminderEnabled}
+              />
+            </Col>
+          </Row>
+          <SwitchItem name="feedbackEnabled" label="Mở đánh giá trong 7 ngày sau khi kết thúc" />
+          <SwitchItem
+            name="noshowPenaltyEnabled"
+            label={
+              price > 0 ? 'Trừ điểm uy tín khi vắng mặt (chỉ có tác dụng với sự kiện miễn phí)' : 'Trừ điểm uy tín khi vắng mặt'
+            }
+          />
+        </Section>
+
+        {closed ? null : (
+          <Space wrap>
+            <Button type="primary" size="large" htmlType="submit" loading={save.isPending}>
+              {event ? 'Lưu thay đổi' : 'Lưu nháp'}
+            </Button>
+            {event?.status === 'DRAFT' ? (
+              <Button size="large" loading={publish.isPending} onClick={() => publish.mutate()}>
+                Lưu và đăng
+              </Button>
+            ) : null}
+            <Link to="/admin/events">
+              <Button size="large" type="text">
+                Về danh sách
+              </Button>
+            </Link>
+          </Space>
+        )}
+      </Form>
+      {event && cancelOpen ? <CancelEventModal event={event} onClose={() => setCancelOpen(false)} /> : null}
+    </div>
+  )
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <h2 className="section-title">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function TimeItem({ name, ...item }: { name: TimeField } & Omit<React.ComponentProps<typeof Form.Item>, 'children' | 'name'>) {
+  return (
+    <Col xs={24} md={12}>
+      <Form.Item name={name} {...item}>
+        <DatePicker showTime={{ format: 'HH:mm' }} format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
+      </Form.Item>
+    </Col>
+  )
+}
+
+function SwitchItem({ name, label }: { name: keyof FormValues; label: string }) {
+  return (
+    <Form.Item name={name} label={label} layout="horizontal" valuePropName="checked" colon={false}>
+      <Switch />
+    </Form.Item>
+  )
+}
+
+function HoursItem({
+  name,
+  label,
+  message: text,
+  extra,
+  optional = false,
+  disabled,
+}: {
+  name: 'holdHours' | 'reminderHours1' | 'reminderHours2'
+  label: string
+  message: string
+  extra?: string
+  optional?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <Form.Item
+      name={name}
+      label={label}
+      extra={extra}
+      rules={[
+        { required: !optional, message: text },
+        { type: 'integer', min: 1, max: 168, message: text },
+      ]}
+    >
+      <InputNumber suffix="giờ" disabled={disabled} style={{ width: '100%' }} />
+    </Form.Item>
+  )
+}
+
+function CoverField({ event }: { event: EventDetail }) {
+  const queryClient = useQueryClient()
+  const upload = useMutation({
+    mutationFn: (file: File) => adminApi.events.cover(event.id, file),
+    onSuccess: (saved) => {
+      message.success('Đã lưu')
+      // Chỉ thay ảnh: các ô đang nhập dở trên form được giữ nguyên.
+      queryClient.setQueryData(['admin-event-form', event.id], saved)
+      queryClient.invalidateQueries({ queryKey: ['event', event.id] })
     },
     onError: showApiError,
   })
 
   return (
-    <div>
-      <PageHeader
-        title={isNew ? 'Tạo sự kiện' : 'Sửa sự kiện'}
-        subtitle={
-          isNew
-            ? 'Điền thông tin theo từng nhóm bên dưới'
-            : event
-              ? `ID #${event.id}`
-              : undefined
-        }
-        extra={
-          <Space wrap>
-            {!isNew && event ? <EventStatusTag status={event.status} /> : null}
-            {!isNew && event && ['PUBLISHED', 'ONGOING', 'HIDDEN'].includes(event.status) ? (
-              <Button danger onClick={() => setCancelOpen(true)}>
-                Hủy sự kiện
-              </Button>
-            ) : null}
-            <Button onClick={() => navigate('/quan-tri/su-kien')}>Quay lại</Button>
-            <Button type="primary" loading={saveMut.isPending} onClick={() => form.submit()}>
-              {isNew ? 'Tạo sự kiện' : 'Lưu thay đổi'}
-            </Button>
-          </Space>
-        }
-      />
-
-      <Form
-        form={form}
-        layout="vertical"
-        requiredMark="optional"
-        initialValues={{
-          format: 'OFFLINE',
-          ticketPrice: 0,
-          holdHours: 48,
-          waitlistEnabled: true,
-          reminderEnabled: true,
-          reminderHours1: 24,
-          selfCancelEnabled: true,
-          selfCancelBeforeHours: 0,
-          checkinOpenMinutes: 60,
-          feedbackEnabled: true,
-          noshowPenaltyEnabled: true,
+    <Form.Item label="Ảnh bìa" extra={COVER_MESSAGE}>
+      <div className="cover" style={{ maxWidth: 320, marginBottom: 12, overflow: 'hidden', borderRadius: 6 }}>
+        <EventCover event={event} />
+      </div>
+      <Upload
+        accept="image/jpeg,image/png"
+        showUploadList={false}
+        beforeUpload={(file) => {
+          if (['image/jpeg', 'image/png'].includes(file.type) && file.size < 2 * 1024 * 1024) upload.mutate(file)
+          else message.error(COVER_MESSAGE)
+          return false
         }}
-        onFinish={(v) => saveMut.mutate(v)}
       >
-        <Tabs
-          type="card"
-          items={[
-            {
-              key: 'info',
-              label: (
-                <span>
-                  <InfoCircleOutlined /> Thông tin
-                </span>
-              ),
-              children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
-                  <Row gutter={[24, 8]}>
-                    <Col xs={24} lg={16}>
-                      <Form.Item name="title" label="Tiêu đề" rules={[{ required: true, max: 200 }]}>
-                        <Input size="large" placeholder="Ví dụ: Workshop Spring Boot" />
-                      </Form.Item>
-                      <Form.Item name="description" label="Mô tả">
-                        <Input.TextArea rows={6} placeholder="Giới thiệu nội dung sự kiện..." showCount maxLength={5000} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} lg={8}>
-                      <Form.Item name="categoryId" label="Danh mục" rules={[{ required: true, message: 'Chọn danh mục' }]}>
-                        <Select
-                          size="large"
-                          placeholder="Chọn danh mục"
-                          options={(categories ?? []).map((c) => ({ value: c.id, label: c.name }))}
-                        />
-                      </Form.Item>
-                      <Form.Item name="format" label="Hình thức" rules={[{ required: true }]}>
-                        <Select
-                          size="large"
-                          disabled={locked}
-                          options={[
-                            { value: 'OFFLINE', label: 'Offline' },
-                            { value: 'ONLINE', label: 'Online' },
-                          ]}
-                        />
-                      </Form.Item>
-                      {format === 'ONLINE' ? (
-                        <Form.Item name="onlineLink" label="Link online">
-                          <Input placeholder="https://..." />
-                        </Form.Item>
-                      ) : (
-                        <Form.Item name="location" label="Địa điểm">
-                          <Input placeholder="Địa chỉ / hội trường" />
-                        </Form.Item>
-                      )}
-                      {!isNew ? (
-                        <>
-                          <Divider style={{ margin: '8px 0 16px' }} />
-                          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
-                            Ảnh bìa (JPG/PNG ≤ 2MB)
-                          </Typography.Text>
-                          {event?.coverImage ? (
-                            <img
-                              src={fileUrl(event.coverImage)}
-                              alt="cover"
-                              style={{
-                                width: '100%',
-                                height: 140,
-                                objectFit: 'cover',
-                                borderRadius: 8,
-                                marginBottom: 12,
-                              }}
-                            />
-                          ) : null}
-                          <Upload
-                            beforeUpload={(file) => {
-                              const ok =
-                                ['image/jpeg', 'image/png'].includes(file.type) &&
-                                file.size <= 2 * 1024 * 1024
-                              if (!ok) {
-                                message.error('Ảnh JPG/PNG ≤ 2MB')
-                                return Upload.LIST_IGNORE
-                              }
-                              coverMut.mutate(file)
-                              return false
-                            }}
-                            showUploadList={false}
-                            maxCount={1}
-                          >
-                            <Button block loading={coverMut.isPending}>
-                              Tải ảnh bìa
-                            </Button>
-                          </Upload>
-                        </>
-                      ) : (
-                        <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-                          Lưu sự kiện trước, sau đó tải ảnh bìa khi chỉnh sửa.
-                        </Typography.Paragraph>
-                      )}
-                      {locked ? (
-                        <Typography.Text type="warning">
-                          Đã có đăng ký — không đổi hình thức / giá vé.
-                        </Typography.Text>
-                      ) : null}
-                    </Col>
-                  </Row>
-                </Card>
-              ),
-            },
-            {
-              key: 'time',
-              label: (
-                <span>
-                  <CalendarOutlined /> Thời gian
-                </span>
-              ),
-              children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
-                  <Typography.Paragraph type="secondary">
-                    Thời gian diễn ra và cửa sổ mở/đóng đăng ký.
-                  </Typography.Paragraph>
-                  <Row gutter={[24, 8]}>
-                    <Col xs={24} md={12}>
-                      <Form.Item name="startAt" label="Bắt đầu sự kiện" rules={[{ required: true }]}>
-                        <DatePicker showTime style={{ width: '100%' }} size="large" />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} md={12}>
-                      <Form.Item
-                        name="endAt"
-                        label="Kết thúc sự kiện"
-                        rules={[
-                          { required: true },
-                          ({ getFieldValue }) => ({
-                            validator(_, value) {
-                              const start = getFieldValue('startAt')
-                              if (!value || !start || value.isAfter(start)) return Promise.resolve()
-                              return Promise.reject(new Error('Kết thúc phải sau bắt đầu'))
-                            },
-                          }),
-                        ]}
-                      >
-                        <DatePicker showTime style={{ width: '100%' }} size="large" />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} md={12}>
-                      <Form.Item name="registerOpenAt" label="Mở đăng ký">
-                        <DatePicker showTime style={{ width: '100%' }} size="large" />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} md={12}>
-                      <Form.Item name="registerCloseAt" label="Đóng đăng ký">
-                        <DatePicker showTime style={{ width: '100%' }} size="large" />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                </Card>
-              ),
-            },
-            {
-              key: 'ticket',
-              label: (
-                <span>
-                  <TagsOutlined /> Vé & chỗ
-                </span>
-              ),
-              children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
-                  <Row gutter={[24, 8]}>
-                    <Col xs={24} md={8}>
-                      <Form.Item name="ticketPrice" label="Giá vé (đ)" rules={[{ required: true }]}>
-                        <InputNumber
-                          min={0}
-                          step={1000}
-                          style={{ width: '100%' }}
-                          size="large"
-                          disabled={locked}
-                          formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}
-                          parser={(v) => Number((v || '0').replace(/\./g, '')) as 0}
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} md={8}>
-                      <Form.Item name="capacity" label="Sức chứa" rules={[{ required: true }]}>
-                        <InputNumber min={1} style={{ width: '100%' }} size="large" />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} md={8}>
-                      <Form.Item name="holdHours" label="Giờ giữ chỗ (1–168)">
-                        <InputNumber min={1} max={168} style={{ width: '100%' }} size="large" />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                </Card>
-              ),
-            },
-            {
-              key: 'policy',
-              label: (
-                <span>
-                  <SafetyCertificateOutlined /> Chính sách
-                </span>
-              ),
-              children: (
-                <Card bordered={false} styles={{ body: { paddingTop: 8 } }}>
-                  <Row gutter={[24, 16]}>
-                    <Col xs={24} md={12}>
-                      <Card size="small" title="Đăng ký & hủy" type="inner">
-                        <Form.Item
-                          name="waitlistEnabled"
-                          label="Bật danh sách chờ khi hết chỗ"
-                          valuePropName="checked"
-                          style={{ marginBottom: 12 }}
-                        >
-                          <Switch />
-                        </Form.Item>
-                        <Form.Item
-                          name="selfCancelEnabled"
-                          label="Cho phép tự hủy"
-                          valuePropName="checked"
-                          style={{ marginBottom: 12 }}
-                        >
-                          <Switch />
-                        </Form.Item>
-                        <Form.Item name="selfCancelBeforeHours" label="Tự hủy trước (giờ)">
-                          <InputNumber min={0} style={{ width: '100%' }} />
-                        </Form.Item>
-                      </Card>
-                    </Col>
-                    <Col xs={24} md={12}>
-                      <Card size="small" title="Nhắc lịch & check-in" type="inner">
-                        <Form.Item
-                          name="reminderEnabled"
-                          label="Gửi nhắc lịch"
-                          valuePropName="checked"
-                          style={{ marginBottom: 12 }}
-                        >
-                          <Switch />
-                        </Form.Item>
-                        <Form.Item name="reminderHours1" label="Nhắc trước (giờ)">
-                          <InputNumber min={1} max={168} style={{ width: '100%' }} />
-                        </Form.Item>
-                        <Form.Item name="checkinOpenMinutes" label="Mở check-in trước (phút)">
-                          <InputNumber min={0} style={{ width: '100%' }} />
-                        </Form.Item>
-                      </Card>
-                    </Col>
-                    <Col xs={24} md={12}>
-                      <Card size="small" title="Sau sự kiện" type="inner">
-                        <Form.Item
-                          name="feedbackEnabled"
-                          label="Cho phép đánh giá"
-                          valuePropName="checked"
-                          style={{ marginBottom: 12 }}
-                        >
-                          <Switch />
-                        </Form.Item>
-                        <Form.Item
-                          name="noshowPenaltyEnabled"
-                          label="Phạt no-show"
-                          valuePropName="checked"
-                          style={{ marginBottom: 0 }}
-                        >
-                          <Switch />
-                        </Form.Item>
-                      </Card>
-                    </Col>
-                  </Row>
-                </Card>
-              ),
-            },
-          ]}
-        />
-
-        <div
-          style={{
-            marginTop: 24,
-            padding: '16px 0 0',
-            borderTop: '1px solid #f0f0f0',
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 8,
-          }}
-        >
-          <Button onClick={() => navigate('/quan-tri/su-kien')}>Hủy</Button>
-          <Button type="primary" htmlType="submit" loading={saveMut.isPending} size="large">
-            {isNew ? 'Tạo sự kiện' : 'Lưu thay đổi'}
-          </Button>
-        </div>
-      </Form>
-
-      <Modal title="Hủy sự kiện" open={cancelOpen} onCancel={() => setCancelOpen(false)} footer={null}>
-        <Form layout="vertical" onFinish={(v) => cancelMut.mutate(v.reason)}>
-          <Form.Item name="reason" label="Lý do" rules={[{ required: true, min: 5 }]}>
-            <Input.TextArea rows={3} />
-          </Form.Item>
-          <Button danger type="primary" htmlType="submit" loading={cancelMut.isPending} block>
-            Xác nhận hủy (sẽ hoàn tiền theo policy BE)
-          </Button>
-        </Form>
-      </Modal>
-    </div>
+        <Button loading={upload.isPending}>{event.coverImage ? 'Đổi ảnh' : 'Tải ảnh lên'}</Button>
+      </Upload>
+    </Form.Item>
   )
 }

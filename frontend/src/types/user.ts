@@ -29,6 +29,7 @@ export interface RegisterPayload {
   email: string
   phone: string
   password: string
+  confirmPassword: string
 }
 
 export interface UpdateProfilePayload {
@@ -39,6 +40,21 @@ export interface UpdateProfilePayload {
 export interface ChangePasswordPayload {
   currentPassword: string
   newPassword: string
+  confirmPassword: string
+}
+
+export interface ResetPasswordPayload {
+  token: string
+  newPassword: string
+  confirmPassword: string
+}
+
+export interface AdminUserQuery {
+  role?: UserRole
+  isActive?: boolean
+  q?: string
+  page?: number
+  size?: number
 }
 
 export interface AdminUserCreatePayload {

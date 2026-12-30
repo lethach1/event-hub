@@ -1,6 +1,9 @@
 package com.eventhub.user.service.impl;
 
-import com.eventhub.common.exception.BusinessException;
+import com.eventhub.auth.service.TokenIssuer;
+import com.eventhub.auth.vo.AuthTokenVO;
+import com.eventhub.common.exception.FieldValidationException;
+import com.eventhub.common.validation.ValidationRules;
 import com.eventhub.common.exception.NotFoundException;
 import com.eventhub.common.msg.MsgCode;
 import com.eventhub.common.security.SecurityUtils;
@@ -24,6 +27,7 @@ public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final TokenIssuer tokenIssuer;
 
     @Override
     public UserProfileVO getCurrentProfile() {
@@ -34,25 +38,29 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public UserProfileVO updateCurrentProfile(UpdateProfileDTO dto) {
         User user = requireCurrentUser();
-        user.setFullName(dto.getFullName().trim());
-        user.setPhone(dto.getPhone().trim());
+        user.setFullName(dto.getFullName());
+        user.setPhone(dto.getPhone());
         return userMapper.toProfileVO(userRepository.save(user));
     }
 
     @Override
     @Transactional
-    public void changePassword(ChangePasswordDTO dto) {
+    public AuthTokenVO changePassword(ChangePasswordDTO dto) {
         User user = requireCurrentUser();
         if (!passwordEncoder.matches(dto.getCurrentPassword(), user.getPasswordHash())) {
-            throw new BusinessException(MsgCode.MSG_38);
+            throw new FieldValidationException("currentPassword", "Mật khẩu hiện tại không đúng");
+        }
+        if (dto.getConfirmPassword() != null && !dto.getConfirmPassword().equals(dto.getNewPassword())) {
+            throw new FieldValidationException("confirmPassword", ValidationRules.PASSWORD_CONFIRM_MESSAGE);
         }
         user.setPasswordHash(passwordEncoder.encode(dto.getNewPassword()));
-        userRepository.save(user);
+        // Đổi mật khẩu làm mọi token cũ hết hiệu lực; cấp token mới cho phiên đang dùng.
+        return tokenIssuer.issue(userRepository.save(user));
     }
 
     private User requireCurrentUser() {
         Long userId = SecurityUtils.requireCurrentUserId();
         return userRepository.findById(userId)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_40));
+                .orElseThrow(() -> new NotFoundException(MsgCode.USER_NOT_FOUND));
     }
 }

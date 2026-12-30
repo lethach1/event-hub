@@ -6,6 +6,7 @@ import com.eventhub.checkin.vo.CheckInEventVO;
 import com.eventhub.checkin.vo.CheckInStatsVO;
 import com.eventhub.checkin.vo.ScanResultVO;
 import com.eventhub.common.api.ApiResponse;
+import com.eventhub.common.msg.MsgCode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -39,7 +40,7 @@ public class CheckInController {
     @PostMapping("/events/{eventId}/scan")
     public ApiResponse<ScanResultVO> scan(@PathVariable Long eventId,
                                           @Valid @RequestBody ScanRequestDTO dto) {
-        return ApiResponse.ok(checkInService.scan(eventId, dto));
+        return ApiResponse.ok(checkInService.scan(eventId, dto), MsgCode.MSG_37);
     }
 
     @Operation(summary = "Thống kê check-in theo sự kiện")

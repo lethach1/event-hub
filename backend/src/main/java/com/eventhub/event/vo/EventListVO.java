@@ -24,5 +24,6 @@ public class EventListVO {
     private Integer capacity;
     private Long seatsUsed;
     private Long seatsLeft;
+    private Instant registerCloseAt;
     private EventStatus status;
 }

@@ -1,33 +1,32 @@
 import { Tag } from 'antd'
 import type { EventStatus, RegistrationStatus } from '../types/enums'
+import { eventStatusLabels, registrationStatusLabels } from '../utils/labels'
 
-const registrationLabels: Record<RegistrationStatus, { color: string; label: string }> = {
-  WAITLISTED: { color: 'default', label: 'Danh sách chờ' },
-  PENDING_PAYMENT: { color: 'orange', label: 'Chờ thanh toán' },
-  CONFIRMED: { color: 'green', label: 'Đã xác nhận' },
-  CHECKED_IN: { color: 'blue', label: 'Đã check-in' },
-  NO_SHOW: { color: 'volcano', label: 'Vắng mặt' },
-  CANCELLED: { color: 'red', label: 'Đã hủy' },
-  EXPIRED: { color: 'default', label: 'Hết hạn' },
-  REFUND_PENDING: { color: 'gold', label: 'Chờ hoàn tiền' },
-  REFUNDED: { color: 'purple', label: 'Đã hoàn' },
+const registrationColors: Record<RegistrationStatus, string> = {
+  WAITLISTED: 'default',
+  PENDING_PAYMENT: 'warning',
+  CONFIRMED: 'success',
+  CHECKED_IN: 'success',
+  NO_SHOW: 'error',
+  CANCELLED: 'default',
+  EXPIRED: 'default',
+  REFUND_PENDING: 'warning',
+  REFUNDED: 'default',
 }
 
-const eventLabels: Record<EventStatus, { color: string; label: string }> = {
-  DRAFT: { color: 'default', label: 'Nháp' },
-  PUBLISHED: { color: 'green', label: 'Đã đăng' },
-  HIDDEN: { color: 'default', label: 'Ẩn' },
-  ONGOING: { color: 'blue', label: 'Đang diễn ra' },
-  COMPLETED: { color: 'cyan', label: 'Kết thúc' },
-  CANCELLED: { color: 'red', label: 'Đã hủy' },
+const eventColors: Record<EventStatus, string> = {
+  DRAFT: 'default',
+  PUBLISHED: 'success',
+  HIDDEN: 'default',
+  ONGOING: 'warning',
+  COMPLETED: 'default',
+  CANCELLED: 'error',
 }
 
 export function RegistrationStatusTag({ status }: { status: RegistrationStatus }) {
-  const meta = registrationLabels[status]
-  return <Tag color={meta.color}>{meta.label}</Tag>
+  return <Tag color={registrationColors[status]}>{registrationStatusLabels[status]}</Tag>
 }
 
 export function EventStatusTag({ status }: { status: EventStatus }) {
-  const meta = eventLabels[status]
-  return <Tag color={meta.color}>{meta.label}</Tag>
+  return <Tag color={eventColors[status]}>{eventStatusLabels[status]}</Tag>
 }

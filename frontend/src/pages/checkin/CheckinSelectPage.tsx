@@ -1,36 +1,42 @@
-import { Card, List, Spin, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { checkinApi } from '../../api/checkin'
+import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
 import { EventStatusTag } from '../../components/StatusTag'
-import { formatDateTime } from '../../utils/datetime'
+import { dayjs, formatDateTime } from '../../utils/datetime'
 
 export function CheckinSelectPage() {
-  const { data, isLoading } = useQuery({ queryKey: ['checkin-events'], queryFn: checkinApi.events })
+  const query = useQuery({ queryKey: ['checkin-events'], queryFn: checkinApi.events })
 
   return (
-    <div>
-      <PageHeader title="Chọn sự kiện check-in" subtitle="Ưu tiên dùng trên điện thoại" />
-      {isLoading ? (
-        <Spin />
-      ) : (
-        <List
-          grid={{ gutter: 16, xs: 1, sm: 1, md: 2 }}
-          dataSource={data ?? []}
-          renderItem={(item) => (
-            <List.Item>
-              <Link to={`/check-in/${item.id}`}>
-                <Card hoverable>
-                  <Typography.Title level={5}>{item.title}</Typography.Title>
-                  <Typography.Paragraph type="secondary">{formatDateTime(item.startAt)}</Typography.Paragraph>
-                  <EventStatusTag status={item.status} />
-                </Card>
-              </Link>
-            </List.Item>
-          )}
-        />
-      )}
+    <div style={{ maxWidth: 640 }}>
+      <PageHeader title="Chọn sự kiện check-in" />
+      <PageState query={query}>
+        {(events) =>
+          events.length === 0 ? (
+            <EmptyState description="Không có sự kiện nào đang hoặc sắp diễn ra" />
+          ) : (
+            <div style={{ display: 'grid', gap: 12 }}>
+              {events.map((event) => (
+                <Link key={event.id} to={`/check-in/${event.id}`} className="stat">
+                  <b style={{ fontSize: 17 }}>{event.title}</b> <EventStatusTag status={event.status} />
+                  <span>
+                    {formatDateTime(event.startAt)} – {formatDateTime(event.endAt)}
+                  </span>
+                  <span>
+                    Mở check-in từ{' '}
+                    {formatDateTime(
+                      dayjs(event.startAt).subtract(event.checkinOpenMinutes ?? 0, 'minute').toISOString(),
+                    )}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )
+        }
+      </PageState>
     </div>
   )
 }

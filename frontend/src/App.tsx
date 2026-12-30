@@ -1,3 +1,4 @@
+import { lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { GuestOnly } from './auth/GuestOnly'
 import { RequireAuth } from './auth/RequireAuth'
@@ -6,31 +7,32 @@ import { AppLayout } from './layouts/AppLayout'
 import { PublicLayout } from './layouts/PublicLayout'
 import { ForbiddenPage } from './components/ForbiddenPage'
 import { NotFoundPage } from './components/NotFoundPage'
-import { LoginPage } from './pages/auth/LoginPage'
-import { RegisterPage } from './pages/auth/RegisterPage'
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
-import { ProfilePage } from './pages/auth/ProfilePage'
-import { HomePage } from './pages/discover/HomePage'
-import { EventListPage } from './pages/discover/EventListPage'
-import { EventDetailPage } from './pages/discover/EventDetailPage'
-import { MyTicketsPage } from './pages/tickets/MyTicketsPage'
-import { TicketDetailPage } from './pages/tickets/TicketDetailPage'
-import { FeedbackPage } from './pages/tickets/FeedbackPage'
-import { CashierLookupPage } from './pages/cashier/CashierLookupPage'
-import { ConfirmPaymentPage } from './pages/cashier/ConfirmPaymentPage'
-import { RefundListPage } from './pages/cashier/RefundListPage'
-import { ConfirmRefundPage } from './pages/cashier/ConfirmRefundPage'
-import { LedgerPage } from './pages/cashier/LedgerPage'
-import { VoucherDetailPage } from './pages/cashier/VoucherDetailPage'
-import { CheckinSelectPage } from './pages/checkin/CheckinSelectPage'
-import { CheckinScanPage } from './pages/checkin/CheckinScanPage'
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage'
-import { AdminEventListPage } from './pages/admin/AdminEventListPage'
-import { AdminEventFormPage } from './pages/admin/AdminEventFormPage'
-import { AdminEventRegistrationsPage } from './pages/admin/AdminEventRegistrationsPage'
-import { AdminCategoriesPage } from './pages/admin/AdminCategoriesPage'
-import { AdminUsersPage } from './pages/admin/AdminUsersPage'
+
+const LoginPage = lazy(() => import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })))
+const RegisterPage = lazy(() => import('./pages/auth/RegisterPage').then((m) => ({ default: m.RegisterPage })))
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })))
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })))
+const ProfilePage = lazy(() => import('./pages/auth/ProfilePage').then((m) => ({ default: m.ProfilePage })))
+const HomePage = lazy(() => import('./pages/discover/HomePage').then((m) => ({ default: m.HomePage })))
+const EventListPage = lazy(() => import('./pages/discover/EventListPage').then((m) => ({ default: m.EventListPage })))
+const EventDetailPage = lazy(() => import('./pages/discover/EventDetailPage').then((m) => ({ default: m.EventDetailPage })))
+const MyTicketsPage = lazy(() => import('./pages/tickets/MyTicketsPage').then((m) => ({ default: m.MyTicketsPage })))
+const TicketDetailPage = lazy(() => import('./pages/tickets/TicketDetailPage').then((m) => ({ default: m.TicketDetailPage })))
+const FeedbackPage = lazy(() => import('./pages/tickets/FeedbackPage').then((m) => ({ default: m.FeedbackPage })))
+const CashierLookupPage = lazy(() => import('./pages/cashier/CashierLookupPage').then((m) => ({ default: m.CashierLookupPage })))
+const ConfirmPaymentPage = lazy(() => import('./pages/cashier/ConfirmPaymentPage').then((m) => ({ default: m.ConfirmPaymentPage })))
+const RefundListPage = lazy(() => import('./pages/cashier/RefundListPage').then((m) => ({ default: m.RefundListPage })))
+const ConfirmRefundPage = lazy(() => import('./pages/cashier/ConfirmRefundPage').then((m) => ({ default: m.ConfirmRefundPage })))
+const LedgerPage = lazy(() => import('./pages/cashier/LedgerPage').then((m) => ({ default: m.LedgerPage })))
+const VoucherDetailPage = lazy(() => import('./pages/cashier/VoucherDetailPage').then((m) => ({ default: m.VoucherDetailPage })))
+const CheckinSelectPage = lazy(() => import('./pages/checkin/CheckinSelectPage').then((m) => ({ default: m.CheckinSelectPage })))
+const CheckinScanPage = lazy(() => import('./pages/checkin/CheckinScanPage').then((m) => ({ default: m.CheckinScanPage })))
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })))
+const AdminEventListPage = lazy(() => import('./pages/admin/AdminEventListPage').then((m) => ({ default: m.AdminEventListPage })))
+const AdminEventFormPage = lazy(() => import('./pages/admin/AdminEventFormPage').then((m) => ({ default: m.AdminEventFormPage })))
+const AdminEventRegistrationsPage = lazy(() => import('./pages/admin/AdminEventRegistrationsPage').then((m) => ({ default: m.AdminEventRegistrationsPage })))
+const AdminCategoriesPage = lazy(() => import('./pages/admin/AdminCategoriesPage').then((m) => ({ default: m.AdminCategoriesPage })))
+const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage })))
 
 export default function App() {
   return (
@@ -38,10 +40,10 @@ export default function App() {
       <Routes>
         <Route element={<PublicLayout />}>
           <Route index element={<HomePage />} />
-          <Route path="su-kien" element={<EventListPage />} />
-          <Route path="su-kien/:id" element={<EventDetailPage />} />
+          <Route path="events" element={<EventListPage />} />
+          <Route path="events/:id" element={<EventDetailPage />} />
           <Route
-            path="dang-nhap"
+            path="login"
             element={
               <GuestOnly>
                 <LoginPage />
@@ -49,7 +51,7 @@ export default function App() {
             }
           />
           <Route
-            path="dang-ky"
+            path="register"
             element={
               <GuestOnly>
                 <RegisterPage />
@@ -57,7 +59,7 @@ export default function App() {
             }
           />
           <Route
-            path="quen-mat-khau"
+            path="forgot-password"
             element={
               <GuestOnly>
                 <ForgotPasswordPage />
@@ -65,13 +67,16 @@ export default function App() {
             }
           />
           <Route
-            path="dat-lai-mat-khau/:token"
+            path="reset-password/:token"
             element={
               <GuestOnly>
                 <ResetPasswordPage />
               </GuestOnly>
             }
           />
+          <Route path="403" element={<ForbiddenPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+          <Route path="home" element={<Navigate to="/" replace />} />
         </Route>
 
         <Route
@@ -81,10 +86,10 @@ export default function App() {
             </RequireAuth>
           }
         >
-          <Route path="ho-so" element={<ProfilePage />} />
+          <Route path="profile" element={<ProfilePage />} />
 
           <Route
-            path="ve-cua-toi"
+            path="my-tickets"
             element={
               <RequireRole roles={['ATTENDEE']}>
                 <MyTicketsPage />
@@ -92,7 +97,7 @@ export default function App() {
             }
           />
           <Route
-            path="ve-cua-toi/:code"
+            path="my-tickets/:code"
             element={
               <RequireRole roles={['ATTENDEE']}>
                 <TicketDetailPage />
@@ -100,7 +105,7 @@ export default function App() {
             }
           />
           <Route
-            path="ve-cua-toi/:code/danh-gia"
+            path="my-tickets/:code/feedback"
             element={
               <RequireRole roles={['ATTENDEE']}>
                 <FeedbackPage />
@@ -109,7 +114,7 @@ export default function App() {
           />
 
           <Route
-            path="thu-ngan"
+            path="cashier"
             element={
               <RequireRole roles={['CASHIER']}>
                 <CashierLookupPage />
@@ -117,7 +122,7 @@ export default function App() {
             }
           />
           <Route
-            path="thu-ngan/thu/:code"
+            path="cashier/payments/:code"
             element={
               <RequireRole roles={['CASHIER']}>
                 <ConfirmPaymentPage />
@@ -125,7 +130,7 @@ export default function App() {
             }
           />
           <Route
-            path="thu-ngan/hoan-tien"
+            path="cashier/refunds"
             element={
               <RequireRole roles={['CASHIER']}>
                 <RefundListPage />
@@ -133,7 +138,7 @@ export default function App() {
             }
           />
           <Route
-            path="thu-ngan/hoan-tien/:code"
+            path="cashier/refunds/:code"
             element={
               <RequireRole roles={['CASHIER']}>
                 <ConfirmRefundPage />
@@ -142,7 +147,7 @@ export default function App() {
           />
 
           <Route
-            path="so-thu-chi"
+            path="ledger"
             element={
               <RequireRole roles={['CASHIER', 'ADMIN']}>
                 <LedgerPage />
@@ -150,7 +155,7 @@ export default function App() {
             }
           />
           <Route
-            path="so-thu-chi/:voucherCode"
+            path="ledger/:voucherCode"
             element={
               <RequireRole roles={['CASHIER', 'ADMIN']}>
                 <VoucherDetailPage />
@@ -176,7 +181,7 @@ export default function App() {
           />
 
           <Route
-            path="quan-tri"
+            path="admin"
             element={
               <RequireRole roles={['ADMIN']}>
                 <AdminDashboardPage />
@@ -184,7 +189,7 @@ export default function App() {
             }
           />
           <Route
-            path="quan-tri/su-kien"
+            path="admin/events"
             element={
               <RequireRole roles={['ADMIN']}>
                 <AdminEventListPage />
@@ -192,7 +197,7 @@ export default function App() {
             }
           />
           <Route
-            path="quan-tri/su-kien/:id"
+            path="admin/events/:id"
             element={
               <RequireRole roles={['ADMIN']}>
                 <AdminEventFormPage />
@@ -200,7 +205,7 @@ export default function App() {
             }
           />
           <Route
-            path="quan-tri/su-kien/:id/dang-ky"
+            path="admin/events/:id/registrations"
             element={
               <RequireRole roles={['ADMIN']}>
                 <AdminEventRegistrationsPage />
@@ -208,7 +213,7 @@ export default function App() {
             }
           />
           <Route
-            path="quan-tri/danh-muc"
+            path="admin/categories"
             element={
               <RequireRole roles={['ADMIN']}>
                 <AdminCategoriesPage />
@@ -216,7 +221,7 @@ export default function App() {
             }
           />
           <Route
-            path="quan-tri/nguoi-dung"
+            path="admin/users"
             element={
               <RequireRole roles={['ADMIN']}>
                 <AdminUsersPage />
@@ -225,9 +230,6 @@ export default function App() {
           />
         </Route>
 
-        <Route path="403" element={<ForbiddenPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-        <Route path="home" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   )

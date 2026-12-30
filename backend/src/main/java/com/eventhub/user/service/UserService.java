@@ -1,5 +1,6 @@
 package com.eventhub.user.service;
 
+import com.eventhub.auth.vo.AuthTokenVO;
 import com.eventhub.user.dto.ChangePasswordDTO;
 import com.eventhub.user.dto.UpdateProfileDTO;
 import com.eventhub.user.vo.UserProfileVO;
@@ -10,5 +11,5 @@ public interface UserService {
 
     UserProfileVO updateCurrentProfile(UpdateProfileDTO dto);
 
-    void changePassword(ChangePasswordDTO dto);
+    AuthTokenVO changePassword(ChangePasswordDTO dto);
 }

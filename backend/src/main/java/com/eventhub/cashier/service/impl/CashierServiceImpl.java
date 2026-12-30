@@ -18,73 +18,91 @@ import com.eventhub.common.audit.AuditAction;
 import com.eventhub.common.audit.AuditService;
 import com.eventhub.common.code.VoucherCodeGenerator;
 import com.eventhub.common.exception.BusinessException;
+import com.eventhub.common.exception.FieldValidationException;
 import com.eventhub.common.exception.NotFoundException;
+import com.eventhub.common.util.PageUtils;
+import com.eventhub.notification.NotificationService;
+import com.eventhub.user.entity.User;
+import com.eventhub.user.repo.UserRepository;
 import com.eventhub.common.msg.MsgCode;
-import com.eventhub.common.util.MoneyUtils;
 import com.eventhub.event.entity.EventStatus;
-import com.eventhub.notification.EmailService;
+import com.eventhub.event.repo.EventRepository;
 import com.eventhub.registration.entity.Registration;
 import com.eventhub.registration.entity.RegistrationStatus;
-import com.eventhub.registration.mapper.RegistrationMapper;
 import com.eventhub.registration.repo.RegistrationRepository;
 import com.eventhub.registration.service.RegistrationStateMachine;
-import com.eventhub.registration.service.WaitlistPromotionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class CashierServiceImpl implements CashierService {
 
+    private static final Sort HOLD_EXPIRING_FIRST = Sort.by("holdExpiresAt", "id");
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "registeredAt", "id");
+
     private final RegistrationRepository registrationRepository;
     private final ReceiptRepository receiptRepository;
     private final PayoutRepository payoutRepository;
     private final VoucherCodeGenerator voucherCodeGenerator;
     private final RegistrationStateMachine stateMachine;
-    private final RegistrationMapper registrationMapper;
-    private final WaitlistPromotionService waitlistPromotionService;
+    private final UserRepository userRepository;
+    private final EventRepository eventRepository;
     private final AuditService auditService;
-    private final EmailService emailService;
+    private final NotificationService notificationService;
     private final Clock appClock;
 
     @Override
-    public PageResponse<CashierRegistrationVO> listPendingPayments(CashierSearchQueryDTO query) {
-        return search(RegistrationStatus.PENDING_PAYMENT, query);
+    public PageResponse<CashierRegistrationVO> searchRegistrations(CashierSearchQueryDTO query) {
+        if (query.isAllStatuses()) {
+            return search(EnumSet.allOf(RegistrationStatus.class), query, NEWEST_FIRST);
+        }
+        RegistrationStatus status = query.getStatus() == null
+                ? RegistrationStatus.PENDING_PAYMENT : query.getStatus();
+        return search(EnumSet.of(status), query,
+                status == RegistrationStatus.PENDING_PAYMENT ? HOLD_EXPIRING_FIRST : NEWEST_FIRST);
     }
 
     @Override
     public PageResponse<CashierRegistrationVO> listPendingRefunds(CashierSearchQueryDTO query) {
-        return search(RegistrationStatus.REFUND_PENDING, query);
+        return search(EnumSet.of(RegistrationStatus.REFUND_PENDING), query, Sort.by("updatedAt", "id"));
     }
 
     @Override
+    public CashierRegistrationVO getRegistration(String registrationCode) {
+        return registrationRepository.findByCode(registrationCode)
+                .map(r -> toCashierVOs(List.of(r)).get(0))
+                .orElseThrow(() -> new NotFoundException(MsgCode.REGISTRATION_NOT_FOUND));
+    }
+
+    /** UC-13. */
+    @Override
     @Transactional
     public PaymentConfirmVO confirmPayment(String registrationCode, ConfirmPaymentDTO dto) {
-        Registration registration = registrationRepository.findByCodeForUpdate(registrationCode)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_18));
-
-        if (registration.getStatus() != RegistrationStatus.PENDING_PAYMENT) {
-            throw new BusinessException(MsgCode.MSG_19);
-        }
-        Instant now = Instant.now(appClock);
-        if (registration.getHoldExpiresAt() != null && !now.isBefore(registration.getHoldExpiresAt())) {
+        Registration registration = lock(registrationCode);
+        if (receiptRepository.existsByRegistrationId(registration.getId())) {
             throw new BusinessException(MsgCode.MSG_21);
         }
-        if (receiptRepository.existsByRegistrationId(registration.getId())) {
+        if (registration.getStatus() == RegistrationStatus.EXPIRED || isHoldOver(registration)) {
             throw new BusinessException(MsgCode.MSG_20);
         }
-
-        stateMachine.assertTransition(RegistrationStatus.PENDING_PAYMENT, RegistrationStatus.CONFIRMED);
+        if (registration.getStatus() != RegistrationStatus.PENDING_PAYMENT) {
+            throw new BusinessException(MsgCode.NOT_PENDING_PAYMENT);
+        }
 
         Receipt receipt = new Receipt();
         receipt.setCode(voucherCodeGenerator.nextReceiptCode());
@@ -95,102 +113,113 @@ public class CashierServiceImpl implements CashierService {
         receipt.setNote(blankToNull(dto.getNote()));
         Receipt savedReceipt = receiptRepository.save(receipt);
 
+        stateMachine.assertTransition(registration.getStatus(), RegistrationStatus.CONFIRMED);
         registration.setStatus(RegistrationStatus.CONFIRMED);
         registration.setHoldExpiresAt(null);
-        registration.markActive();
-        Registration savedReg = registrationRepository.save(registration);
+        registrationRepository.saveAndFlush(registration);
 
         ReceiptVO receiptVO = toReceiptVO(savedReceipt);
         auditService.record(AuditAction.CONFIRM_PAYMENT, "RECEIPT", savedReceipt.getId(), null, receiptVO);
-
-        String email = savedReg.getUser().getEmail();
-        String code = savedReg.getCode();
-        String title = savedReg.getEvent().getTitle();
-        afterCommit(() -> emailService.sendPaymentConfirmed(email, code, title));
-
+        notificationService.paymentConfirmed(registration, savedReceipt);
         return PaymentConfirmVO.builder()
-                .registration(registrationMapper.toDetailVO(savedReg))
+                .registration(toCashierVOs(List.of(registration)).get(0))
                 .receipt(receiptVO)
                 .build();
     }
 
+    /** UC-14. Chỗ đã được nhả từ lúc chuyển RefundPending nên bước này không động đến danh sách chờ. */
     @Override
     @Transactional
     public RefundConfirmVO confirmRefund(String registrationCode, ConfirmRefundDTO dto) {
-        Registration registration = registrationRepository.findByCodeForUpdate(registrationCode)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_18));
-
+        Registration registration = lock(registrationCode);
         if (registration.getStatus() != RegistrationStatus.REFUND_PENDING) {
-            throw new BusinessException(MsgCode.MSG_23);
+            throw new BusinessException(MsgCode.NOT_REFUND_PENDING);
         }
-        if (payoutRepository.existsByRegistrationId(registration.getId())) {
-            throw new BusinessException(MsgCode.MSG_20);
-        }
-
         Receipt receipt = receiptRepository.findByRegistrationId(registration.getId())
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_24));
+                .orElseThrow(() -> new NotFoundException(MsgCode.VOUCHER_NOT_FOUND));
+        long penalty = validatedPenalty(registration, receipt, dto);
 
-        long penalty = dto.getPenaltyAmount() == null ? 0L : dto.getPenaltyAmount();
-        if (registration.getEvent().getStatus() == EventStatus.CANCELLED) {
-            penalty = 0L;
-        }
-        if (penalty < 0 || penalty > receipt.getAmount()) {
-            throw new BusinessException(MsgCode.MSG_22);
-        }
-        if (penalty > 0 && (dto.getPenaltyReason() == null || dto.getPenaltyReason().isBlank())) {
-            throw new BusinessException(MsgCode.MSG_22);
-        }
-
-        stateMachine.assertTransition(RegistrationStatus.REFUND_PENDING, RegistrationStatus.REFUNDED);
-
-        long refund = MoneyUtils.refundAmount(receipt.getAmount(), penalty);
         Payout payout = new Payout();
         payout.setCode(voucherCodeGenerator.nextPayoutCode());
         payout.setRegistration(registration);
         payout.setReceipt(receipt);
         payout.setAmountReceived(receipt.getAmount());
         payout.setPenaltyAmount(penalty);
-        payout.setRefundAmount(refund);
+        payout.setRefundAmount(receipt.getAmount() - penalty);
         payout.setPenaltyReason(penalty > 0 ? dto.getPenaltyReason().trim() : null);
         payout.setMethod(dto.getMethod());
         payout.setTransactionRef(blankToNull(dto.getTransactionRef()));
         Payout savedPayout = payoutRepository.save(payout);
 
+        stateMachine.assertTransition(registration.getStatus(), RegistrationStatus.REFUNDED);
         registration.setStatus(RegistrationStatus.REFUNDED);
         registration.clearActiveSlot();
-        registration.setHoldExpiresAt(null);
-        Registration savedReg = registrationRepository.save(registration);
-
-        waitlistPromotionService.promoteNextIfPossible(savedReg.getEvent().getId());
+        registrationRepository.saveAndFlush(registration);
 
         PayoutVO payoutVO = toPayoutVO(savedPayout);
         auditService.record(AuditAction.CREATE_PAYOUT, "PAYOUT", savedPayout.getId(), null, payoutVO);
-
-        String email = savedReg.getUser().getEmail();
-        String code = savedReg.getCode();
-        String title = savedReg.getEvent().getTitle();
-        afterCommit(() -> emailService.sendRefundCompleted(email, code, title, refund));
-
+        notificationService.refundCompleted(registration, savedPayout);
         return RefundConfirmVO.builder()
-                .registration(registrationMapper.toDetailVO(savedReg))
+                .registration(toCashierVOs(List.of(registration)).get(0))
                 .payout(payoutVO)
                 .build();
     }
 
-    private PageResponse<CashierRegistrationVO> search(RegistrationStatus status, CashierSearchQueryDTO query) {
-        int size = query.getSize() > 0 ? Math.min(query.getSize(), 100) : 20;
-        int page = Math.max(query.getPage(), 0);
-        PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "registeredAt"));
-        String q = query.getQ() == null ? null : query.getQ().trim();
-        Page<Registration> result = registrationRepository.searchByStatus(status, q, pageable);
-        return PageResponse.of(
-                result.getContent().stream().map(this::toCashierVO).toList(),
-                result.getNumber(),
-                result.getSize(),
-                result.getTotalElements());
+    private static long validatedPenalty(Registration registration, Receipt receipt, ConfirmRefundDTO dto) {
+        long penalty = dto.getPenaltyAmount() == null ? 0L : dto.getPenaltyAmount();
+        if (penalty != 0 && isPenaltyLocked(registration)) {
+            throw new BusinessException(MsgCode.PENALTY_LOCKED);
+        }
+        if (penalty < 0 || penalty > receipt.getAmount()) {
+            throw new BusinessException(MsgCode.MSG_22);
+        }
+        if (penalty > 0 && blankToNull(dto.getPenaltyReason()) == null) {
+            throw new FieldValidationException("penaltyReason", "Nhập lý do khi có tiền phạt");
+        }
+        return penalty;
     }
 
-    private CashierRegistrationVO toCashierVO(Registration r) {
+    private static boolean isPenaltyLocked(Registration registration) {
+        return registration.getEvent().getStatus() == EventStatus.CANCELLED;
+    }
+
+    private boolean isHoldOver(Registration registration) {
+        return registration.getStatus() == RegistrationStatus.PENDING_PAYMENT
+                && registration.getHoldExpiresAt() != null
+                && !Instant.now(appClock).isBefore(registration.getHoldExpiresAt());
+    }
+
+    private Registration lock(String registrationCode) {
+        registrationRepository.findEventIdByCode(registrationCode).ifPresent(eventRepository::findByIdForShare);
+        return registrationRepository.findByCodeForUpdate(registrationCode)
+                .orElseThrow(() -> new NotFoundException(MsgCode.REGISTRATION_NOT_FOUND));
+    }
+
+    private PageResponse<CashierRegistrationVO> search(Set<RegistrationStatus> statuses,
+                                                       CashierSearchQueryDTO query, Sort sort) {
+        Page<Registration> result = registrationRepository.search(statuses, query.getEventId(),
+                PageUtils.containsPattern(query.getQ()),
+                PageUtils.of(query.getPage(), query.getSize(), 20, sort));
+        return PageResponse.of(toCashierVOs(result.getContent()),
+                result.getNumber(), result.getSize(), result.getTotalElements());
+    }
+
+    private List<CashierRegistrationVO> toCashierVOs(List<Registration> registrations) {
+        if (registrations.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Receipt> receipts = receiptRepository
+                .findByRegistrationIdIn(registrations.stream().map(Registration::getId).toList()).stream()
+                .collect(Collectors.toMap(r -> r.getRegistration().getId(), Function.identity()));
+        Set<Long> cancellerIds = registrations.stream().map(Registration::getCancelledBy)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> cancellers = userRepository.findAllById(cancellerIds).stream()
+                .collect(Collectors.toMap(User::getId, User::getFullName));
+        return registrations.stream()
+                .map(r -> toCashierVO(r, receipts.get(r.getId()), cancellers)).toList();
+    }
+
+    private static CashierRegistrationVO toCashierVO(Registration r, Receipt receipt, Map<Long, String> cancellers) {
         return CashierRegistrationVO.builder()
                 .id(r.getId())
                 .code(r.getCode())
@@ -203,6 +232,13 @@ public class CashierServiceImpl implements CashierService {
                 .attendeePhone(r.getUser().getPhone())
                 .eventId(r.getEvent().getId())
                 .eventTitle(r.getEvent().getTitle())
+                .receiptCode(receipt == null ? null : receipt.getCode())
+                .amountReceived(receipt == null ? null : receipt.getAmount())
+                .cancelReason(r.getCancelReason())
+                .cancelledByName(r.getCancelledBy() == null ? null : cancellers.get(r.getCancelledBy()))
+                .cancelledByOrganizer(r.getCancelledBy() == null ? null
+                        : !r.getCancelledBy().equals(r.getUser().getId()))
+                .penaltyLocked(isPenaltyLocked(r))
                 .build();
     }
 
@@ -239,18 +275,5 @@ public class CashierServiceImpl implements CashierService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    private void afterCommit(Runnable action) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    action.run();
-                }
-            });
-        } else {
-            action.run();
-        }
     }
 }

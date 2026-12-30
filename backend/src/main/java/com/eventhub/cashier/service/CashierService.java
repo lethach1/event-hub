@@ -10,7 +10,9 @@ import com.eventhub.common.api.PageResponse;
 
 public interface CashierService {
 
-    PageResponse<CashierRegistrationVO> listPendingPayments(CashierSearchQueryDTO query);
+    PageResponse<CashierRegistrationVO> searchRegistrations(CashierSearchQueryDTO query);
+
+    CashierRegistrationVO getRegistration(String registrationCode);
 
     PaymentConfirmVO confirmPayment(String registrationCode, ConfirmPaymentDTO dto);
 

@@ -39,9 +39,9 @@ flowchart LR
 | --- | --- | --- |
 | Guest | `/` | Xem sự kiện; đăng ký / đăng nhập |
 | ATTENDEE | `/` | Khám phá → đăng ký → thanh toán (nếu có) → dùng vé / check-in → đánh giá |
-| CASHIER | `/thu-ngan` | Thu tiền giữ chỗ; hoàn tiền; xem sổ thu chi |
+| CASHIER | `/cashier` | Thu tiền giữ chỗ; hoàn tiền; xem sổ thu chi |
 | CHECKIN | `/check-in` | Chọn sự kiện → quét QR / nhập mã |
-| ADMIN | `/quan-tri` | Quản lý sự kiện, danh mục, user, báo cáo; có thể check-in & xem sổ |
+| ADMIN | `/admin` | Quản lý sự kiện, danh mục, user, báo cáo; có thể check-in & xem sổ |
 
 ---
 
@@ -52,26 +52,26 @@ flowchart TD
   Start([Vào app]) --> Public["Trang chủ / Danh sách / Chi tiết SK"]
   Public --> NeedAuth{"Cần đăng nhập?"}
   NeedAuth -->|Không| Browse[Xem công khai]
-  NeedAuth -->|Có| Login["/dang-nhap"]
+  NeedAuth -->|Có| Login["/login"]
   Login --> AuthOK{"JWT hợp lệ?"}
   AuthOK -->|Không| Login
   AuthOK -->|Có| RoleRedirect{"Role?"}
   RoleRedirect -->|ATTENDEE| Home["/"]
-  RoleRedirect -->|CASHIER| Cashier["/thu-ngan"]
+  RoleRedirect -->|CASHIER| Cashier["/cashier"]
   RoleRedirect -->|CHECKIN| Checkin["/check-in"]
-  RoleRedirect -->|ADMIN| Admin["/quan-tri"]
+  RoleRedirect -->|ADMIN| Admin["/admin"]
 
-  Reg["/dang-ky"] --> Login
-  Forgot["/quen-mat-khau"] --> Reset["/dat-lai-mat-khau/:token"]
+  Reg["/register"] --> Login
+  Forgot["/forgot-password"] --> Reset["/reset-password/:token"]
   Reset --> Login
-  AnyAuth[User đã login] --> Profile["/ho-so"]
-  Profile --> Logout["Đăng xuất → /dang-nhap"]
+  AnyAuth[User đã login] --> Profile["/profile"]
+  Profile --> Logout["Đăng xuất → /login"]
 ```
 
 **Bảo vệ route FE**
 
 - `GuestOnly`: đã login thì redirect theo role.
-- `RequireAuth`: chưa login → `/dang-nhap`.
+- `RequireAuth`: chưa login → `/login`.
 - `RequireRole`: sai role → `/403`.
 
 ---
@@ -82,11 +82,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  G1["Trang chủ /"] --> G2["Danh sách /su-kien"]
-  G2 --> G3["Chi tiết /su-kien/:id"]
+  G1["Trang chủ /"] --> G2["Danh sách /events"]
+  G2 --> G3["Chi tiết /events/:id"]
   G3 --> G4{"Muốn đăng ký SK?"}
   G4 -->|Có| G5[Bắt đăng nhập]
-  G5 --> G6["/dang-nhap hoặc /dang-ky"]
+  G5 --> G6["/login hoặc /register"]
   G4 -->|Không| G2
   G6 --> AttendeeFlow["→ ATTENDEE"]
 ```
@@ -94,11 +94,11 @@ flowchart TD
 | Thao tác | Route | Ghi chú |
 | --- | --- | --- |
 | Xem trang chủ | `/` | Public |
-| Lọc / tìm sự kiện | `/su-kien` | Query trên URL |
-| Xem chi tiết | `/su-kien/:id` | Nút đăng ký cần ATTENDEE |
-| Đăng ký tài khoản | `/dang-ky` | Role mặc định ATTENDEE |
-| Đăng nhập | `/dang-nhap` | |
-| Quên / đặt lại MK | `/quen-mat-khau`, `/dat-lai-mat-khau/:token` | |
+| Lọc / tìm sự kiện | `/events` | Query trên URL |
+| Xem chi tiết | `/events/:id` | Nút đăng ký cần ATTENDEE |
+| Đăng ký tài khoản | `/register` | Role mặc định ATTENDEE |
+| Đăng nhập | `/login` | |
+| Quên / đặt lại MK | `/forgot-password`, `/reset-password/:token` | |
 
 ---
 
@@ -107,7 +107,7 @@ flowchart TD
 ```mermaid
 flowchart TD
   A0["Login → /"] --> A1[Khám phá sự kiện]
-  A1 --> A2["/su-kien/:id"]
+  A1 --> A2["/events/:id"]
   A2 --> A3{"Đăng ký?"}
   A3 -->|Có| A4[POST đăng ký]
   A4 --> Branch{"Kết quả chỗ / phí"}
@@ -123,8 +123,8 @@ flowchart TD
   Promote --> Hold
   Promote --> Confirmed
 
-  Confirmed --> Tickets["/ve-cua-toi"]
-  Tickets --> Detail["/ve-cua-toi/:code"]
+  Confirmed --> Tickets["/my-tickets"]
+  Tickets --> Detail["/my-tickets/:code"]
   Detail --> QR[Hiện QR tại cổng]
   Detail --> Cancel{"Hủy vé?"}
   Cancel -->|Chưa trả / miễn phí| Cancelled[CANCELLED]
@@ -133,18 +133,18 @@ flowchart TD
   CashierRefund --> Refunded[REFUNDED]
 
   Detail --> AfterEvent{"SK hoàn thành + đã check-in?"}
-  AfterEvent -->|Có| Feedback["/ve-cua-toi/:code/danh-gia"]
+  AfterEvent -->|Có| Feedback["/my-tickets/:code/feedback"]
   Feedback --> Done([Kết thúc])
 ```
 
 | Thao tác | Route / API | Trạng thái liên quan |
 | --- | --- | --- |
 | Đăng ký sự kiện | Chi tiết SK → đăng ký | `PENDING_PAYMENT` / `CONFIRMED` / `WAITLISTED` |
-| Xem vé của tôi | `/ve-cua-toi` | Lọc theo status |
-| Chi tiết vé + QR | `/ve-cua-toi/:code` | QR chỉ hữu dụng khi `CONFIRMED` |
+| Xem vé của tôi | `/my-tickets` | Lọc theo status |
+| Chi tiết vé + QR | `/my-tickets/:code` | QR chỉ hữu dụng khi `CONFIRMED` |
 | Hủy / rời waitlist | Chi tiết vé | → `CANCELLED` hoặc `REFUND_PENDING` |
-| Đánh giá | `/ve-cua-toi/:code/danh-gia` | Sau sự kiện |
-| Hồ sơ | `/ho-so` | Cập nhật TT / đổi MK |
+| Đánh giá | `/my-tickets/:code/feedback` | Sau sự kiện |
+| Hồ sơ | `/profile` | Cập nhật TT / đổi MK |
 
 **Nhánh hủy (tóm tắt)**
 
@@ -158,29 +158,29 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  C0["Login → /thu-ngan"] --> C1[Tra cứu đăng ký chờ thu]
-  C1 --> C2["/thu-ngan/thu/:code"]
+  C0["Login → /cashier"] --> C1[Tra cứu đăng ký chờ thu]
+  C1 --> C2["/cashier/payments/:code"]
   C2 --> C3["Xác nhận thu CASH / TRANSFER"]
   C3 --> C4["PENDING_PAYMENT → CONFIRMED"]
   C4 --> Receipt["Tạo phiếu thu PT-"]
 
-  C0 --> R1["/thu-ngan/hoan-tien"]
-  R1 --> R2["/thu-ngan/hoan-tien/:code"]
+  C0 --> R1["/cashier/refunds"]
+  R1 --> R2["/cashier/refunds/:code"]
   R2 --> R3[Xác nhận hoàn + penalty nếu có]
   R3 --> R4["REFUND_PENDING → REFUNDED"]
   R4 --> Payout["Tạo phiếu chi PC-"]
 
-  C0 --> L1["/so-thu-chi"]
-  L1 --> L2["/so-thu-chi/:voucherCode"]
+  C0 --> L1["/ledger"]
+  L1 --> L2["/ledger/:voucherCode"]
 ```
 
 | Thao tác | Route | Trạng thái |
 | --- | --- | --- |
-| Tra cứu chờ thu | `/thu-ngan` | `PENDING_PAYMENT` |
-| Xác nhận thanh toán | `/thu-ngan/thu/:code` | → `CONFIRMED` + receipt |
-| Danh sách chờ hoàn | `/thu-ngan/hoan-tien` | `REFUND_PENDING` |
-| Xác nhận hoàn | `/thu-ngan/hoan-tien/:code` | → `REFUNDED` + payout |
-| Sổ thu chi | `/so-thu-chi`, chi tiết phiếu | Chỉ xem / đối soát |
+| Tra cứu chờ thu | `/cashier` | `PENDING_PAYMENT` |
+| Xác nhận thanh toán | `/cashier/payments/:code` | → `CONFIRMED` + receipt |
+| Danh sách chờ hoàn | `/cashier/refunds` | `REFUND_PENDING` |
+| Xác nhận hoàn | `/cashier/refunds/:code` | → `REFUNDED` + payout |
+| Sổ thu chi | `/ledger`, chi tiết phiếu | Chỉ xem / đối soát |
 
 Admin **không** có menu thu/hoàn; chỉ CASHIER thao tác thu–chi.
 
@@ -212,9 +212,9 @@ Cửa sổ check-in: `[start_at - checkin_open_minutes, end_at]`.
 
 ```mermaid
 flowchart TD
-  AD0["Login → /quan-tri"] --> Dash[Dashboard]
-  AD0 --> Ev["/quan-tri/su-kien"]
-  Ev --> Form["/quan-tri/su-kien/:id hoặc new"]
+  AD0["Login → /admin"] --> Dash[Dashboard]
+  AD0 --> Ev["/admin/events"]
+  Ev --> Form["/admin/events/:id hoặc new"]
   Form --> Actions{"Thao tác SK"}
   Actions --> Pub[Publish]
   Actions --> Hide[Hide]
@@ -222,26 +222,26 @@ flowchart TD
   Actions --> Clone[Clone]
   Actions --> Del[Xóa DRAFT]
 
-  Ev --> Regs["/quan-tri/su-kien/:id/dang-ky"]
+  Ev --> Regs["/admin/events/:id/registrations"]
   Regs --> Export["Export Excel / báo cáo"]
 
-  AD0 --> Cat["/quan-tri/danh-muc"]
-  AD0 --> Users["/quan-tri/nguoi-dung"]
+  AD0 --> Cat["/admin/categories"]
+  AD0 --> Users["/admin/users"]
   Users --> Active["Bật/tắt tài khoản"]
   Users --> Unblock[Gỡ chặn đăng ký uy tín]
 
-  AD0 --> Ledger["/so-thu-chi"]
+  AD0 --> Ledger["/ledger"]
   AD0 --> Checkin["/check-in"]
 ```
 
 | Thao tác | Route | Ghi chú |
 | --- | --- | --- |
-| Dashboard | `/quan-tri` | Tổng quan |
-| CRUD sự kiện | `/quan-tri/su-kien`, form | Publish / ẩn / hủy / clone |
-| Người đăng ký + báo cáo | `/quan-tri/su-kien/:id/dang-ky` | Export xlsx |
-| Danh mục | `/quan-tri/danh-muc` | |
-| Người dùng | `/quan-tri/nguoi-dung` | Tạo staff, active, unblock |
-| Sổ thu chi (xem) | `/so-thu-chi` | Không thu/hoàn |
+| Dashboard | `/admin` | Tổng quan |
+| CRUD sự kiện | `/admin/events`, form | Publish / ẩn / hủy / clone |
+| Người đăng ký + báo cáo | `/admin/events/:id/registrations` | Export xlsx |
+| Danh mục | `/admin/categories` | |
+| Người dùng | `/admin/users` | Tạo staff, active, unblock |
+| Sổ thu chi (xem) | `/ledger` | Không thu/hoàn |
 | Check-in hỗ trợ | `/check-in` | Giống CHECKIN |
 
 **Hủy sự kiện (ADMIN)** ảnh hưởng đăng ký:
@@ -403,13 +403,13 @@ flowchart TD
 
 | Nhóm | Paths |
 | --- | --- |
-| Public | `/`, `/su-kien`, `/su-kien/:id`, `/dang-nhap`, `/dang-ky`, `/quen-mat-khau`, `/dat-lai-mat-khau/:token` |
-| ATTENDEE | `/ve-cua-toi`, `/ve-cua-toi/:code`, `/ve-cua-toi/:code/danh-gia` |
-| CASHIER | `/thu-ngan`, `/thu-ngan/thu/:code`, `/thu-ngan/hoan-tien`, `/thu-ngan/hoan-tien/:code` |
-| CASHIER + ADMIN | `/so-thu-chi`, `/so-thu-chi/:voucherCode` |
+| Public | `/`, `/events`, `/events/:id`, `/login`, `/register`, `/forgot-password`, `/reset-password/:token` |
+| ATTENDEE | `/my-tickets`, `/my-tickets/:code`, `/my-tickets/:code/feedback` |
+| CASHIER | `/cashier`, `/cashier/payments/:code`, `/cashier/refunds`, `/cashier/refunds/:code` |
+| CASHIER + ADMIN | `/ledger`, `/ledger/:voucherCode` |
 | CHECKIN + ADMIN | `/check-in`, `/check-in/:eventId` |
-| ADMIN | `/quan-tri`, `/quan-tri/su-kien`, `/quan-tri/su-kien/:id`, `/quan-tri/su-kien/:id/dang-ky`, `/quan-tri/danh-muc`, `/quan-tri/nguoi-dung` |
-| Auth chung | `/ho-so` |
+| ADMIN | `/admin`, `/admin/events`, `/admin/events/:id`, `/admin/events/:id/registrations`, `/admin/categories`, `/admin/users` |
+| Auth chung | `/profile` |
 | Lỗi | `/403`, `*` → 404 |
 
 ---

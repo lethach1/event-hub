@@ -8,6 +8,6 @@ import lombok.Setter;
 @Setter
 public class CancelRegistrationDTO {
 
-    @Size(max = 255)
+    @Size(max = 255, message = "Lý do hủy tối đa 255 ký tự")
     private String reason;
 }

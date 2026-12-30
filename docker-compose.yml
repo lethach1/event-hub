@@ -6,8 +6,8 @@ services:
     environment:
       MYSQL_DATABASE: eventhub
       MYSQL_USER: eventhub
-      MYSQL_PASSWORD: eventhub
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-eventhub}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
     ports:
       - "3306:3306"
     volumes:
@@ -15,7 +15,7 @@ services:
       - ./docs/sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./docs/sql/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -31,12 +31,24 @@ services:
     ports:
       - "8080:8080"
     environment:
-      SPRING_PROFILES_ACTIVE: docker
+      # Gửi email thật: đặt SPRING_PROFILES_ACTIVE=docker,mail và các biến SMTP_* trong .env
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      APP_MAIL_FROM: ${APP_MAIL_FROM:-no-reply@eventhub.local}
+      APP_FRONTEND_URL: ${APP_FRONTEND_URL:-http://localhost:5173}
+      APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-http://localhost:5173}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/eventhub?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&characterEncoding=UTF-8
       SPRING_DATASOURCE_USERNAME: eventhub
-      SPRING_DATASOURCE_PASSWORD: eventhub
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-eventhub}
       MYSQL_USER: eventhub
-      MYSQL_PASSWORD: eventhub
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-eventhub}
+      # Để trống thì mỗi lần khởi động lại backend mọi người phải đăng nhập lại
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-}
       APP_UPLOAD_DIR: /app/uploads
     volumes:
       - uploads_data:/app/uploads

@@ -23,7 +23,7 @@ Wireframe tham chiếu: 24 màn hình (SC-01…SC-24) trong `Wireframe_EventHub.
 | 3 | “Khung quét QR camera” | Thư viện `html5-qrcode` (hoặc `@zxing/browser`); luôn có ô nhập tay mã/token |
 | 4 | Tiền 150.000đ | Helper `formatVnd`; Ant Design `InputNumber` lưu số nguyên |
 | 5 | Bộ lọc giữ URL (UC-06) | `useSearchParams` — chia sẻ link được |
-| 6 | Redirect sau login theo role (UC-02) | ATTENDEE → `/`; CASHIER → `/thu-ngan`; CHECKIN → `/check-in`; ADMIN → `/quan-tri` |
+| 6 | Redirect sau login theo role (UC-02) | ATTENDEE → `/`; CASHIER → `/cashier`; CHECKIN → `/check-in`; ADMIN → `/admin` |
 | 7 | Admin không thu/chi | Không hiện menu thu tiền; route cashier chỉ role CASHIER |
 | 8 | BRD Django | FE độc lập, proxy Vite → Spring |
 
@@ -82,14 +82,14 @@ event-hub/frontend/
 ```text
 token + user snapshot → localStorage
 Axios: Authorization: Bearer <token>
-401 → clear auth → /dang-nhap?redirect=...
+401 → clear auth → /login?redirect=...
 ```
 
 Components:
 
 - `RequireAuth` — bắt đăng nhập.
 - `RequireRole(roles[])` — sai role → trang 403 (không redirect về home để lộ menu).
-- Guest-only (`/dang-ky`, `/dang-nhap`): đã login → redirect theo role.
+- Guest-only (`/register`, `/login`): đã login → redirect theo role.
 
 ---
 
@@ -98,38 +98,38 @@ Components:
 | SC | Màn hình | Route FE | Page (đề xuất) | Role |
 | --- | --- | --- | --- | --- |
 | SC-01 | Trang chủ | `/` | `HomePage` | Tất cả |
-| SC-02 | Danh sách sự kiện | `/su-kien` | `EventListPage` | Tất cả |
-| SC-03 | Chi tiết sự kiện | `/su-kien/:id` | `EventDetailPage` | Tất cả |
-| SC-04 | Đăng ký TK | `/dang-ky` | `RegisterPage` | Guest |
-| SC-05 | Đăng nhập | `/dang-nhap` | `LoginPage` | Guest |
-| SC-06 | Quên MK | `/quen-mat-khau` | `ForgotPasswordPage` | Guest |
-| SC-07 | Đặt lại MK | `/dat-lai-mat-khau/:token` | `ResetPasswordPage` | Guest |
-| SC-08 | Hồ sơ | `/ho-so` | `ProfilePage` | Auth |
-| SC-09 | Vé của tôi | `/ve-cua-toi` | `MyTicketsPage` | ATTENDEE |
-| SC-10 | Chi tiết vé | `/ve-cua-toi/:code` | `TicketDetailPage` | ATTENDEE |
-| SC-11 | Đánh giá | `/ve-cua-toi/:code/danh-gia` | `FeedbackPage` | ATTENDEE |
-| SC-12 | Tra cứu ĐK | `/thu-ngan` | `CashierLookupPage` | CASHIER |
-| SC-13 | Xác nhận thu | `/thu-ngan/thu/:code` | `ConfirmPaymentPage` | CASHIER |
-| SC-14 | Chờ hoàn tiền | `/thu-ngan/hoan-tien` | `RefundListPage` | CASHIER |
-| SC-15 | Xử lý hoàn | `/thu-ngan/hoan-tien/:code` | `ConfirmRefundPage` | CASHIER |
-| SC-16 | Sổ thu chi | `/so-thu-chi` | `LedgerPage` | CASHIER, ADMIN |
-| SC-17 | Chi tiết phiếu | `/so-thu-chi/:voucherCode` | `VoucherDetailPage` | CASHIER, ADMIN |
+| SC-02 | Danh sách sự kiện | `/events` | `EventListPage` | Tất cả |
+| SC-03 | Chi tiết sự kiện | `/events/:id` | `EventDetailPage` | Tất cả |
+| SC-04 | Đăng ký TK | `/register` | `RegisterPage` | Guest |
+| SC-05 | Đăng nhập | `/login` | `LoginPage` | Guest |
+| SC-06 | Quên MK | `/forgot-password` | `ForgotPasswordPage` | Guest |
+| SC-07 | Đặt lại MK | `/reset-password/:token` | `ResetPasswordPage` | Guest |
+| SC-08 | Hồ sơ | `/profile` | `ProfilePage` | Auth |
+| SC-09 | Vé của tôi | `/my-tickets` | `MyTicketsPage` | ATTENDEE |
+| SC-10 | Chi tiết vé | `/my-tickets/:code` | `TicketDetailPage` | ATTENDEE |
+| SC-11 | Đánh giá | `/my-tickets/:code/feedback` | `FeedbackPage` | ATTENDEE |
+| SC-12 | Tra cứu ĐK | `/cashier` | `CashierLookupPage` | CASHIER |
+| SC-13 | Xác nhận thu | `/cashier/payments/:code` | `ConfirmPaymentPage` | CASHIER |
+| SC-14 | Chờ hoàn tiền | `/cashier/refunds` | `RefundListPage` | CASHIER |
+| SC-15 | Xử lý hoàn | `/cashier/refunds/:code` | `ConfirmRefundPage` | CASHIER |
+| SC-16 | Sổ thu chi | `/ledger` | `LedgerPage` | CASHIER, ADMIN |
+| SC-17 | Chi tiết phiếu | `/ledger/:voucherCode` | `VoucherDetailPage` | CASHIER, ADMIN |
 | SC-18 | Chọn SK check-in | `/check-in` | `CheckinSelectPage` | CHECKIN, ADMIN |
 | SC-19 | Quét QR | `/check-in/:eventId` | `CheckinScanPage` | CHECKIN, ADMIN |
-| SC-20 | Dashboard | `/quan-tri` | `AdminDashboardPage` | ADMIN |
-| SC-21 | QL sự kiện | `/quan-tri/su-kien` | `AdminEventListPage` | ADMIN |
-| SC-22 | Form sự kiện | `/quan-tri/su-kien/:id` | `AdminEventFormPage` (`new` = tạo) | ADMIN |
-| SC-23 | Người ĐK (+ báo cáo) | `/quan-tri/su-kien/:id/dang-ky` | `AdminEventRegistrationsPage` | ADMIN |
-| SC-24a | Danh mục | `/quan-tri/danh-muc` | `AdminCategoriesPage` | ADMIN |
-| SC-24b | Người dùng | `/quan-tri/nguoi-dung` | `AdminUsersPage` | ADMIN |
+| SC-20 | Dashboard | `/admin` | `AdminDashboardPage` | ADMIN |
+| SC-21 | QL sự kiện | `/admin/events` | `AdminEventListPage` | ADMIN |
+| SC-22 | Form sự kiện | `/admin/events/:id` | `AdminEventFormPage` (`new` = tạo) | ADMIN |
+| SC-23 | Người ĐK (+ báo cáo) | `/admin/events/:id/registrations` | `AdminEventRegistrationsPage` | ADMIN |
+| SC-24a | Danh mục | `/admin/categories` | `AdminCategoriesPage` | ADMIN |
+| SC-24b | Người dùng | `/admin/users` | `AdminUsersPage` | ADMIN |
 
-Tạo mới sự kiện: `/quan-tri/su-kien/new` (id literal `new`) hoặc query — **chọn `/quan-tri/su-kien/new`**.
+Tạo mới sự kiện: `/admin/events/new` (id literal `new`) hoặc query — **chọn `/admin/events/new`**.
 
 ---
 
 ## 7. Layout & menu theo role
 
-**PublicLayout** (header: logo EventHub, ô tìm → `/su-kien?q=`, Đăng nhập / Đăng ký hoặc avatar): dùng cho SC-01…03 và guest auth pages.
+**PublicLayout** (header: logo EventHub, ô tìm → `/events?q=`, Đăng nhập / Đăng ký hoặc avatar): dùng cho SC-01…03 và guest auth pages.
 
 **AppLayout** (header + optional Sider):
 
@@ -243,7 +243,7 @@ Ant Design rules cho: họ tên, email, SĐT `0xxxxxxxxx`, mật khẩu ≥8 có
 
 - [ ] Mỗi role login vào đúng landing + menu đúng.
 - [ ] Gõ URL sai role → 403 MSG-01.
-- [ ] Filter `/su-kien` share được qua URL.
+- [ ] Filter `/events` share được qua URL.
 - [ ] Vé Confirmed hiện QR; sau hủy/refund không còn QR.
 - [ ] Thu ngân: hàng sắp hết hạn nổi bật; lập PT/PC hiển thị mã.
 - [ ] Check-in trên điện thoại: quét hoặc nhập tay; feedback 3s.

@@ -1,67 +1,93 @@
-import { Button, Input, Table } from 'antd'
-import { useQuery } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Button, Table } from 'antd'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { cashierApi } from '../../api/cashier'
-import { PageHeader } from '../../components/PageHeader'
-import { RegistrationStatusTag } from '../../components/StatusTag'
+import { EmptyState } from '../../components/EmptyState'
 import { MoneyText } from '../../components/MoneyText'
-import { formatDateTime } from '../../utils/datetime'
-import type { RegistrationStatus } from '../../types/enums'
+import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
+import { SearchBox } from '../../components/SearchBox'
 import type { CashierRegistration } from '../../types/cashier'
+import { usePageInRange, useSearchFilters } from '../../utils/searchFilters'
+
+const PAGE_SIZE = 20
 
 export function RefundListPage() {
-  const [params, setParams] = useSearchParams()
-  const q = params.get('q') || undefined
-  const page = Number(params.get('page') || '0')
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['cashier-refunds', q, page],
-    queryFn: () => cashierApi.refunds({ q, page, size: 20 }),
+  const filters = useSearchFilters()
+  const q = filters.text('q')
+  const search = { q, page: filters.page, size: PAGE_SIZE }
+  const query = useQuery({
+    queryKey: ['cashier-refunds', search],
+    queryFn: () => cashierApi.refunds(search),
+    placeholderData: keepPreviousData,
   })
+  usePageInRange(filters, query.data)
 
   return (
-    <div>
+    <>
       <PageHeader title="Chờ hoàn tiền" />
-      <Input.Search
-        defaultValue={q}
-        allowClear
-        placeholder="Tìm kiếm"
-        onSearch={(value) => setParams({ q: value || '', page: '0' })}
-        style={{ maxWidth: 360, marginBottom: 16 }}
-      />
-      <Table<CashierRegistration>
-        rowKey="code"
-        loading={isLoading}
-        dataSource={data?.items}
-        pagination={{
-          current: page + 1,
-          pageSize: 20,
-          total: data?.totalElements,
-          onChange: (p) => setParams({ q: q || '', page: String(p - 1) }),
-        }}
-        columns={[
-          { title: 'Mã', dataIndex: 'code' },
-          { title: 'Người tham dự', dataIndex: 'attendeeName' },
-          { title: 'Sự kiện', dataIndex: 'eventTitle' },
-          {
-            title: 'Trạng thái',
-            dataIndex: 'status',
-            render: (s: RegistrationStatus) => <RegistrationStatusTag status={s} />,
-          },
-          { title: 'Số tiền', dataIndex: 'amountDue', render: (v: number) => <MoneyText value={v} /> },
-          { title: 'Đăng ký lúc', dataIndex: 'registeredAt', render: (v) => formatDateTime(v) },
-          {
-            title: '',
-            render: (_, row) => (
-              <Link to={`/thu-ngan/hoan-tien/${row.code}`}>
-                <Button type="primary" size="small">
-                  Xử lý
-                </Button>
-              </Link>
-            ),
-          },
-        ]}
-      />
-    </div>
+      <div className="filters">
+        <label>
+          Tìm kiếm
+          <SearchBox
+            value={q}
+            placeholder="Mã đăng ký, tên, email, số điện thoại"
+            onSearch={(value) => filters.setFilter({ q: value })}
+          />
+        </label>
+      </div>
+      <PageState query={query}>
+        {(page) => (
+          <Table<CashierRegistration>
+            className="table-striped"
+            size="middle"
+            rowKey="code"
+            loading={query.isPlaceholderData}
+            dataSource={page.items}
+            scroll={{ x: 1000 }}
+            locale={{ emptyText: <EmptyState description="Không có yêu cầu hoàn tiền nào đang chờ" /> }}
+            pagination={filters.pagination(page.totalElements, PAGE_SIZE)}
+            columns={[
+              { title: 'Mã đăng ký', dataIndex: 'code', render: (v: string) => <span className="mono">{v}</span> },
+              {
+                title: 'Người đăng ký',
+                dataIndex: 'attendeeName',
+                render: (name: string, row) => (
+                  <>
+                    {name}
+                    <div className="muted">{row.attendeePhone}</div>
+                  </>
+                ),
+              },
+              { title: 'Sự kiện', dataIndex: 'eventTitle' },
+              {
+                title: 'Đã thu',
+                dataIndex: 'amountReceived',
+                align: 'right',
+                render: (v: number, row) => (
+                  <>
+                    <MoneyText value={v} />
+                    <div className="mono muted">{row.receiptCode}</div>
+                  </>
+                ),
+              },
+              {
+                title: 'Người hủy',
+                render: (_, row) => (row.cancelledByOrganizer ? 'Ban tổ chức' : 'Người tham gia'),
+              },
+              { title: 'Lý do hủy', dataIndex: 'cancelReason', render: (v?: string | null) => v || '—' },
+              {
+                title: '',
+                render: (_, row) => (
+                  <Link to={`/cashier/refunds/${row.code}`}>
+                    <Button size="small">Xử lý</Button>
+                  </Link>
+                ),
+              },
+            ]}
+          />
+        )}
+      </PageState>
+    </>
   )
 }

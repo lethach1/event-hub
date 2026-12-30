@@ -1,73 +1,109 @@
 import { Button, Table, Tabs } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { registrationsApi } from '../../api/registrations'
+import { EmptyState } from '../../components/EmptyState'
+import { PriceText } from '../../components/MoneyText'
 import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
 import { RegistrationStatusTag } from '../../components/StatusTag'
-import { MoneyText } from '../../components/MoneyText'
-import { formatDateTime } from '../../utils/datetime'
-import type { RegistrationStatus } from '../../types/enums'
 import type { RegistrationListItem } from '../../types/registration'
+import { formatDateTime } from '../../utils/datetime'
+import { usePageInRange, useSearchFilters } from '../../utils/searchFilters'
 
-const activeStatuses: RegistrationStatus[] = [
-  'WAITLISTED',
-  'PENDING_PAYMENT',
-  'CONFIRMED',
-  'CHECKED_IN',
-  'REFUND_PENDING',
-]
+const PAGE_SIZE = 20
 
 export function MyTicketsPage() {
-  const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'history' ? 'history' : 'active'
-  const page = Number(params.get('page') || '0')
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['my-registrations', tab, page],
-    queryFn: () => registrationsApi.myList({ page, size: 20 }),
+  const filters = useSearchFilters()
+  const navigate = useNavigate()
+  const history = filters.text('tab') === 'history'
+  const search = { group: history ? ('HISTORY' as const) : ('ACTIVE' as const), page: filters.page, size: PAGE_SIZE }
+  const query = useQuery({
+    queryKey: ['my-registrations', search],
+    queryFn: () => registrationsApi.myList(search),
   })
-
-  const items = (data?.items ?? []).filter((r) =>
-    tab === 'active' ? activeStatuses.includes(r.status) : !activeStatuses.includes(r.status),
-  )
+  usePageInRange(filters, query.data)
 
   return (
-    <div>
+    <>
       <PageHeader title="Vé của tôi" />
       <Tabs
-        activeKey={tab}
-        onChange={(k) => setParams({ tab: k === 'history' ? 'history' : 'active', page: '0' })}
+        activeKey={history ? 'history' : 'active'}
+        onChange={(key) => filters.setFilter({ tab: key === 'history' ? 'history' : undefined })}
         items={[
           { key: 'active', label: 'Đang hiệu lực' },
           { key: 'history', label: 'Lịch sử' },
         ]}
       />
-      <Table<RegistrationListItem>
-        rowKey="code"
-        loading={isLoading}
-        dataSource={items}
-        pagination={{
-          current: page + 1,
-          pageSize: 20,
-          total: data?.totalElements,
-          onChange: (p) => setParams({ tab, page: String(p - 1) }),
-        }}
-        columns={[
-          { title: 'Mã vé', dataIndex: 'code' },
-          { title: 'Sự kiện', dataIndex: 'eventTitle' },
-          { title: 'Bắt đầu', dataIndex: 'eventStartAt', render: (v) => formatDateTime(v) },
-          { title: 'Trạng thái', dataIndex: 'status', render: (s) => <RegistrationStatusTag status={s} /> },
-          { title: 'Số tiền', dataIndex: 'amountDue', render: (v) => <MoneyText value={v} /> },
-          {
-            title: '',
-            render: (_, row) => (
-              <Link to={`/ve-cua-toi/${row.code}`}>
-                <Button type="link">Chi tiết</Button>
-              </Link>
-            ),
-          },
-        ]}
-      />
-    </div>
+      <PageState query={query}>
+        {(page) =>
+          page.items.length === 0 ? (
+            history ? (
+              <EmptyState description="Chưa có vé nào trong lịch sử" />
+            ) : (
+              <EmptyState
+                description="Bạn chưa có vé nào đang hiệu lực"
+                actionLabel="Xem sự kiện"
+                onAction={() => navigate('/events')}
+              />
+            )
+          ) : (
+            <Table<RegistrationListItem>
+              className="table-striped"
+              rowKey="code"
+              dataSource={page.items}
+              scroll={{ x: 720 }}
+              pagination={filters.pagination(page.totalElements, PAGE_SIZE)}
+              columns={[
+                {
+                  title: 'Sự kiện',
+                  dataIndex: 'eventTitle',
+                  render: (title: string, row) => (
+                    <>
+                      <Link to={`/my-tickets/${row.code}`}>{title}</Link>
+                      <div className="mono muted">{row.code}</div>
+                    </>
+                  ),
+                },
+                { title: 'Bắt đầu', dataIndex: 'eventStartAt', render: (v: string) => formatDateTime(v) },
+                {
+                  title: 'Trạng thái',
+                  dataIndex: 'status',
+                  render: (status: RegistrationListItem['status']) => <RegistrationStatusTag status={status} />,
+                },
+                {
+                  title: 'Phải trả',
+                  dataIndex: 'amountDue',
+                  align: 'right',
+                  render: (v: number) => <PriceText value={v} />,
+                },
+                {
+                  title: 'Hành động',
+                  render: (_, row) => (
+                    <Link to={row.canFeedback ? `/my-tickets/${row.code}/feedback` : `/my-tickets/${row.code}`}>
+                      <Button size="small">{actionLabel(row)}</Button>
+                    </Link>
+                  ),
+                },
+              ]}
+            />
+          )
+        }
+      </PageState>
+    </>
   )
+}
+
+function actionLabel(row: RegistrationListItem): string {
+  if (row.canFeedback) return 'Đánh giá'
+  switch (row.status) {
+    case 'PENDING_PAYMENT':
+      return 'Thanh toán'
+    case 'CONFIRMED':
+      return 'Xem mã QR'
+    case 'WAITLISTED':
+      return 'Xem thứ tự'
+    default:
+      return 'Xem chi tiết'
+  }
 }

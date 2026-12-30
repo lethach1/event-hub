@@ -10,4 +10,6 @@ import java.util.List;
 public class HomeVO {
 
     private List<EventListVO> upcoming;
+    /** Còn ít chỗ nhất. */
+    private List<EventListVO> fewSeats;
 }

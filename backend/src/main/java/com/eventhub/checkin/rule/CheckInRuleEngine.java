@@ -1,12 +1,12 @@
 package com.eventhub.checkin.rule;
 
+import com.eventhub.checkin.vo.ScanResultVO;
 import com.eventhub.common.exception.BusinessException;
-import com.eventhub.common.msg.MsgCode;
+import com.eventhub.registration.entity.Registration;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Optional;
 
 @Component
 @RequiredArgsConstructor
@@ -16,10 +16,19 @@ public class CheckInRuleEngine {
 
     public void evaluate(CheckInContext context) {
         for (CheckInRule rule : rules) {
-            Optional<MsgCode> failure = rule.evaluate(context);
-            if (failure.isPresent()) {
-                throw new BusinessException(failure.get());
-            }
+            rule.evaluate(context).ifPresent(failure -> {
+                throw BusinessException.withData(ticketOf(context.getRegistration()), failure.code(), failure.args());
+            });
         }
+    }
+
+    /** UC-16 bước 6: kết quả kèm họ tên khách, kể cả khi vé bị từ chối. */
+    private static ScanResultVO ticketOf(Registration registration) {
+        return registration == null ? null : ScanResultVO.builder()
+                .code(registration.getCode())
+                .attendeeName(registration.getUser().getFullName())
+                .status(registration.getStatus())
+                .checkedInAt(registration.getCheckedInAt())
+                .build();
     }
 }

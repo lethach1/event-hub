@@ -9,7 +9,7 @@ import lombok.Setter;
 @Setter
 public class AdjustmentNoteDTO {
 
-    @NotBlank
-    @Size(max = 500)
+    @NotBlank(message = "Nhập ghi chú điều chỉnh")
+    @Size(max = 500, message = "Ghi chú tối đa 500 ký tự")
     private String adjustmentNote;
 }

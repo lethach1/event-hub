@@ -1,82 +1,105 @@
-import { Avatar, Button, Dropdown, Input, Layout, Space, Typography } from 'antd'
-import { Link, Outlet, useNavigate } from 'react-router-dom'
+import { MenuOutlined } from '@ant-design/icons'
+import { Button, Drawer, Input } from 'antd'
+import { useState } from 'react'
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import type { UserRole } from '../types/enums'
+import { OrganizationFooter } from './OrganizationFooter'
+import { PageOutlet } from './PageOutlet'
+import { UserMenu } from './UserMenu'
 
-const { Header, Content, Footer } = Layout
+const roleLinks: Record<UserRole, { to: string; label: string }> = {
+  ATTENDEE: { to: '/my-tickets', label: 'Vé của tôi' },
+  CASHIER: { to: '/cashier', label: 'Thu ngân' },
+  CHECKIN: { to: '/check-in', label: 'Check-in' },
+  ADMIN: { to: '/admin', label: 'Quản trị' },
+}
 
 export function PublicLayout() {
-  const { isAuthenticated, user, logout } = useAuth()
-  const navigate = useNavigate()
+  const { user } = useAuth()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const links = [{ to: '/events', label: 'Sự kiện' }, ...(user ? [roleLinks[user.role]] : [])]
+  const closeMenu = () => setMenuOpen(false)
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Header
-        style={{
-          background: '#001529',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 16,
-          paddingInline: 24,
-        }}
-      >
-        <Link to="/" style={{ color: '#fff', fontWeight: 700, fontSize: 18, whiteSpace: 'nowrap' }}>
-          EventHub
-        </Link>
-        <Input.Search
-          placeholder="Tìm sự kiện..."
-          allowClear
-          onSearch={(q) => navigate(q ? `/su-kien?q=${encodeURIComponent(q)}` : '/su-kien')}
-          style={{ maxWidth: 360 }}
-        />
-        <div style={{ flex: 1 }} />
-        <Space>
-          <Link to="/su-kien" style={{ color: '#fff' }}>
-            Sự kiện
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      <header className="public-header">
+        <div className="public-header-inner">
+          <Button
+            className="only-mobile"
+            type="text"
+            icon={<MenuOutlined />}
+            aria-label="Mở menu"
+            onClick={() => setMenuOpen(true)}
+          />
+          <Link to="/" className="brand">
+            EventHub
           </Link>
-          {isAuthenticated ? (
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: [
-                  { key: 'profile', label: 'Hồ sơ', onClick: () => navigate('/ho-so') },
-                  ...(user?.role === 'ATTENDEE'
-                    ? [{ key: 'tickets', label: 'Vé của tôi', onClick: () => navigate('/ve-cua-toi') }]
-                    : []),
-                  { type: 'divider' as const },
-                  {
-                    key: 'logout',
-                    label: 'Đăng xuất',
-                    onClick: () => {
-                      logout()
-                      navigate('/dang-nhap')
-                    },
-                  },
-                ],
-              }}
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: '#fff' }}>
-                <Avatar size="small">{user?.fullName?.[0]}</Avatar>
-                <span>{user?.fullName}</span>
-              </span>
-            </Dropdown>
-          ) : (
-            <>
-              <Link to="/dang-nhap">
-                <Button>Đăng nhập</Button>
-              </Link>
-              <Link to="/dang-ky">
-                <Button type="primary">Đăng ký</Button>
-              </Link>
-            </>
-          )}
-        </Space>
-      </Header>
-      <Content style={{ padding: 24, maxWidth: 1200, width: '100%', margin: '0 auto' }}>
-        <Outlet />
-      </Content>
-      <Footer style={{ textAlign: 'center' }}>
-        <Typography.Text type="secondary">EventHub · Đơn vị tổ chức sự kiện</Typography.Text>
-      </Footer>
-    </Layout>
+          <nav className="public-nav only-desktop" aria-label="Menu chính">
+            {links.map((l) => (
+              <NavLink key={l.to} to={l.to}>
+                {l.label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="public-search only-desktop">
+            <EventSearch />
+          </div>
+          <div className="header-end">
+            {user ? (
+              <UserMenu />
+            ) : (
+              <>
+                <Link to="/login">
+                  <Button type="text">Đăng nhập</Button>
+                </Link>
+                <Link to="/register">
+                  <Button>Đăng ký</Button>
+                </Link>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <Drawer title="EventHub" placement="left" size={280} open={menuOpen} onClose={closeMenu}>
+        <div style={{ display: 'grid', gap: 20 }}>
+          <EventSearch onDone={closeMenu} />
+          {links.map((l) => (
+            <Link key={l.to} to={l.to} onClick={closeMenu}>
+              {l.label}
+            </Link>
+          ))}
+        </div>
+      </Drawer>
+
+      <main className="page" style={{ flex: 1 }}>
+        <PageOutlet />
+      </main>
+      <OrganizationFooter />
+    </div>
+  )
+}
+
+function EventSearch({ onDone }: { onDone?: () => void }) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [params] = useSearchParams()
+  const current = location.pathname === '/events' ? (params.get('q') ?? '') : ''
+
+  return (
+    <Input.Search
+      key={current}
+      defaultValue={current}
+      placeholder="Tìm sự kiện theo tên"
+      aria-label="Tìm sự kiện theo tên"
+      allowClear
+      onSearch={(value, _, info) => {
+        const q = value.trim()
+        if (info?.source === 'clear' && !current) return
+        navigate(q ? `/events?q=${encodeURIComponent(q)}` : '/events')
+        onDone?.()
+      }}
+    />
   )
 }

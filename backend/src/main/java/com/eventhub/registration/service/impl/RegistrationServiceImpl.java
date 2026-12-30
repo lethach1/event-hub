@@ -1,51 +1,53 @@
 package com.eventhub.registration.service.impl;
 
-import com.eventhub.common.api.PageResponse;
 import com.eventhub.common.audit.AuditAction;
 import com.eventhub.common.audit.AuditService;
 import com.eventhub.common.code.RegistrationCodeGenerator;
+import com.eventhub.common.api.PageResponse;
 import com.eventhub.common.exception.BusinessException;
 import com.eventhub.common.exception.NotFoundException;
 import com.eventhub.common.msg.MsgCode;
-import com.eventhub.common.security.EventHubPrincipal;
+import com.eventhub.common.security.SecurityUtils;
+import com.eventhub.common.util.PageUtils;
+import com.eventhub.common.util.TimeUtils;
 import com.eventhub.event.entity.Event;
-import com.eventhub.event.entity.EventStatus;
 import com.eventhub.event.repo.EventRepository;
+import com.eventhub.event.service.RegistrationWindow;
+import com.eventhub.notification.NotificationService;
 import com.eventhub.registration.dto.CancelRegistrationDTO;
 import com.eventhub.registration.dto.MyRegistrationQueryDTO;
 import com.eventhub.registration.entity.Registration;
 import com.eventhub.registration.entity.RegistrationStatus;
-import com.eventhub.registration.event.RegistrationCreatedEvent;
-import com.eventhub.registration.mapper.RegistrationMapper;
 import com.eventhub.registration.repo.RegistrationRepository;
+import com.eventhub.registration.service.HoldPolicy;
 import com.eventhub.registration.service.RegistrationService;
+import com.eventhub.registration.service.RegistrationSnapshot;
 import com.eventhub.registration.service.RegistrationStateMachine;
+import com.eventhub.registration.service.RegistrationViewAssembler;
+import com.eventhub.registration.service.SelfCancelPolicy;
 import com.eventhub.registration.service.WaitlistPromotionService;
 import com.eventhub.registration.vo.RegistrationDetailVO;
 import com.eventhub.registration.vo.RegistrationListVO;
 import com.eventhub.user.entity.User;
-import com.eventhub.user.entity.UserRole;
 import com.eventhub.user.repo.UserRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
-import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class RegistrationServiceImpl implements RegistrationService {
+
+    private static final byte ACTIVE = 1;
 
     private final RegistrationRepository registrationRepository;
     private final EventRepository eventRepository;
@@ -53,39 +55,35 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final RegistrationCodeGenerator codeGenerator;
     private final RegistrationStateMachine stateMachine;
     private final WaitlistPromotionService waitlistPromotionService;
-    private final RegistrationMapper registrationMapper;
+    private final RegistrationViewAssembler assembler;
+    private final SelfCancelPolicy selfCancelPolicy;
     private final AuditService auditService;
-    private final ApplicationEventPublisher eventPublisher;
+    private final NotificationService notificationService;
     private final Clock appClock;
 
+    /** UC-08. Khóa sự kiện trước tiên; thứ tự kiểm tra: BR-01 → BR-02 → BR-16 → BR-03. */
     @Override
     @Transactional
     public RegistrationDetailVO register(Long eventId) {
-        User user = requireAttendee();
-        if (!Boolean.TRUE.equals(user.getIsActive())) {
-            throw new BusinessException(MsgCode.MSG_04);
-        }
-
         Event event = eventRepository.findByIdForUpdate(eventId)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
-
+                .orElseThrow(() -> new NotFoundException(MsgCode.EVENT_NOT_FOUND));
+        User user = currentUser();
         Instant now = Instant.now(appClock);
-        assertCanRegister(event, user, now);
-
-        if (registrationRepository.existsByUserIdAndEventIdAndActiveSlot(user.getId(), eventId, (byte) 1)) {
+        if (!RegistrationWindow.isOpen(event, now)) {
+            throw new BusinessException(MsgCode.MSG_09);
+        }
+        if (registrationRepository.existsByUserIdAndEventIdAndActiveSlot(user.getId(), eventId, ACTIVE)) {
             throw new BusinessException(MsgCode.MSG_08);
         }
+        boolean paid = event.getTicketPrice() > 0;
+        if (!paid && user.getBlockedUntil() != null
+                && !user.getBlockedUntil().isBefore(TimeUtils.today(appClock))) {
+            throw new BusinessException(MsgCode.MSG_11, TimeUtils.date(user.getBlockedUntil()));
+        }
 
-        long seatsUsed = registrationRepository.countSeatsUsed(eventId);
-        boolean paid = event.getTicketPrice() != null && event.getTicketPrice() > 0;
         RegistrationStatus status;
-        Instant holdExpires = null;
-
-        if (seatsUsed < event.getCapacity()) {
+        if (registrationRepository.countSeatsUsed(eventId) < event.getCapacity()) {
             status = paid ? RegistrationStatus.PENDING_PAYMENT : RegistrationStatus.CONFIRMED;
-            if (paid) {
-                holdExpires = holdExpiresAt(now, event);
-            }
         } else if (Boolean.TRUE.equals(event.getWaitlistEnabled())) {
             status = RegistrationStatus.WAITLISTED;
         } else {
@@ -98,183 +96,125 @@ public class RegistrationServiceImpl implements RegistrationService {
         registration.setUser(user);
         registration.setEvent(event);
         registration.setStatus(status);
-        registration.setAmountDue(event.getTicketPrice() == null ? 0L : event.getTicketPrice());
-        registration.setHoldExpiresAt(holdExpires);
+        registration.setAmountDue(event.getTicketPrice());
+        registration.setHoldExpiresAt(status == RegistrationStatus.PENDING_PAYMENT
+                ? HoldPolicy.expiresAt(now, event) : null);
         registration.setRegisteredAt(now);
         registration.markActive();
-        registration.setCreatedBy(user.getId());
-        registration.setUpdatedBy(user.getId());
-
-        Registration saved = registrationRepository.save(registration);
-        eventPublisher.publishEvent(new RegistrationCreatedEvent(
-                saved.getId(),
-                user.getEmail(),
-                saved.getCode(),
-                event.getTitle(),
-                saved.getStatus()));
-        return registrationMapper.toDetailVO(saved);
+        Registration saved = registrationRepository.saveAndFlush(registration);
+        auditService.record(AuditAction.CREATE_REGISTRATION, "REGISTRATION", saved.getId(),
+                null, RegistrationSnapshot.of(saved));
+        notificationService.registrationCreated(saved,
+                status == RegistrationStatus.WAITLISTED ? assembler.position(saved) : 0);
+        return assembler.toDetail(saved);
     }
 
     @Override
     public PageResponse<RegistrationListVO> myRegistrations(MyRegistrationQueryDTO query) {
-        User user = requireAttendee();
-        int size = query.getSize() > 0 ? Math.min(query.getSize(), 100) : 20;
-        int page = Math.max(query.getPage(), 0);
-        PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "registeredAt"));
-
-        Page<Registration> result;
-        if (query.getStatus() != null) {
-            result = registrationRepository.findByUserIdAndStatusIn(
-                    user.getId(), EnumSet.of(query.getStatus()), pageable);
-        } else {
-            result = registrationRepository.findByUserId(user.getId(), pageable);
-        }
-        List<RegistrationListVO> items = result.getContent().stream()
-                .map(registrationMapper::toListVO)
-                .toList();
-        return PageResponse.of(items, result.getNumber(), result.getSize(), result.getTotalElements());
+        PageRequest pageable = PageUtils.of(query.getPage(), query.getSize(), 20,
+                Sort.by(Sort.Direction.DESC, "registeredAt", "id"));
+        Page<Registration> page = registrationRepository.findByUserAndStatuses(
+                SecurityUtils.requireCurrentUserId(), statusesOf(query), pageable);
+        return PageResponse.of(assembler.toList(page.getContent()),
+                page.getNumber(), page.getSize(), page.getTotalElements());
     }
 
     @Override
     public RegistrationDetailVO myRegistrationDetail(String code) {
-        User user = requireAttendee();
         Registration registration = registrationRepository.findByCode(code)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_15));
-        assertOwner(registration, user);
-        return registrationMapper.toDetailVO(registration);
+                .orElseThrow(() -> new NotFoundException(MsgCode.REGISTRATION_NOT_FOUND));
+        assertOwner(registration);
+        return assembler.toDetail(registration);
     }
 
+    /** UC-10. */
     @Override
     @Transactional
     public RegistrationDetailVO cancel(String code, CancelRegistrationDTO dto) {
-        User user = requireAttendee();
-        Registration registration = registrationRepository.findByCodeForUpdate(code)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_15));
-        assertOwner(registration, user);
-
-        Event event = eventRepository.findByIdForUpdate(registration.getEvent().getId())
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
-
-        Instant now = Instant.now(appClock);
-        assertSelfCancelAllowed(registration, event, now);
-
-        RegistrationDetailVO before = registrationMapper.toDetailVO(registration);
+        Event event = lockEventOf(code);
+        Registration registration = lockOwned(code);
         RegistrationStatus from = registration.getStatus();
-        boolean freedSeat = from.holdsSeat();
-
-        RegistrationStatus to;
-        if (from == RegistrationStatus.CONFIRMED && registration.getAmountDue() != null && registration.getAmountDue() > 0) {
-            to = RegistrationStatus.REFUND_PENDING;
-            stateMachine.assertTransition(from, to);
-            registration.setStatus(to);
-            registration.markActive();
-        } else {
-            to = RegistrationStatus.CANCELLED;
-            stateMachine.assertTransition(from, to);
-            registration.setStatus(to);
-            registration.clearActiveSlot();
+        if (!selfCancelPolicy.isCancellableStatus(from)) {
+            throw new BusinessException(MsgCode.REGISTRATION_INVALID_STATE);
         }
-
-        registration.setCancelReason(dto != null && dto.getReason() != null ? dto.getReason().trim() : "Self cancel");
-        registration.setCancelledBy(user.getId());
-        if (to != RegistrationStatus.REFUND_PENDING) {
-            registration.setHoldExpiresAt(null);
+        if (!selfCancelPolicy.withinPolicy(registration, Instant.now(appClock))) {
+            throw new BusinessException(MsgCode.MSG_12);
         }
-
-        Registration saved = registrationRepository.save(registration);
-        auditService.record(AuditAction.CANCEL_REGISTRATION, "REGISTRATION", saved.getId(), before,
-                registrationMapper.toDetailVO(saved));
-
-        if (freedSeat && to == RegistrationStatus.CANCELLED) {
-            waitlistPromotionService.promoteNextIfPossible(event.getId());
+        boolean refund = from == RegistrationStatus.CONFIRMED && registration.getAmountDue() > 0;
+        String reason = dto == null || dto.getReason() == null || dto.getReason().isBlank()
+                ? "Người tham gia tự hủy" : dto.getReason().trim();
+        close(registration, refund ? RegistrationStatus.REFUND_PENDING : RegistrationStatus.CANCELLED, reason);
+        if (from.holdsSeat()) {
+            // Kể cả RefundPending cũng nhả chỗ ngay (UC-10), nên đôn danh sách chờ luôn.
+            waitlistPromotionService.fillFreeSeats(event);
         }
-
-        return registrationMapper.toDetailVO(saved);
+        return assembler.toDetail(registration);
     }
 
     @Override
     @Transactional
     public RegistrationDetailVO leaveWaitlist(String code) {
-        User user = requireAttendee();
-        Registration registration = registrationRepository.findByCodeForUpdate(code)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_15));
-        assertOwner(registration, user);
+        lockEventOf(code);
+        Registration registration = lockOwned(code);
         if (registration.getStatus() != RegistrationStatus.WAITLISTED) {
-            throw new BusinessException(MsgCode.MSG_12);
+            throw new BusinessException(MsgCode.REGISTRATION_INVALID_STATE);
         }
-
-        stateMachine.assertTransition(RegistrationStatus.WAITLISTED, RegistrationStatus.CANCELLED);
-        registration.setStatus(RegistrationStatus.CANCELLED);
-        registration.clearActiveSlot();
-        registration.setCancelReason("Leave waitlist");
-        registration.setCancelledBy(user.getId());
-        return registrationMapper.toDetailVO(registrationRepository.save(registration));
+        close(registration, RegistrationStatus.CANCELLED, "Rời danh sách chờ");
+        return assembler.toDetail(registration);
     }
 
-    private void assertCanRegister(Event event, User user, Instant now) {
-        if (event.getStatus() != EventStatus.PUBLISHED) {
-            throw new BusinessException(MsgCode.MSG_09);
+    private void close(Registration registration, RegistrationStatus to, String reason) {
+        RegistrationSnapshot before = RegistrationSnapshot.of(registration);
+        stateMachine.assertTransition(registration.getStatus(), to);
+        registration.setStatus(to);
+        if (to == RegistrationStatus.REFUND_PENDING) {
+            registration.markActive();
+        } else {
+            registration.clearActiveSlot();
         }
-        Instant open = event.getRegisterOpenAt() != null ? event.getRegisterOpenAt() : Instant.EPOCH;
-        Instant close = event.getRegisterCloseAt() != null ? event.getRegisterCloseAt() : event.getStartAt();
-        if (now.isBefore(open) || !now.isBefore(close)) {
-            throw new BusinessException(MsgCode.MSG_09);
-        }
-
-        boolean free = event.getTicketPrice() == null || event.getTicketPrice() == 0;
-        if (free && user.getBlockedUntil() != null) {
-            LocalDate today = LocalDate.now(appClock.withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
-            if (!user.getBlockedUntil().isBefore(today)) {
-                throw new BusinessException(MsgCode.MSG_11);
-            }
-        }
+        registration.setHoldExpiresAt(null);
+        registration.setCancelReason(reason);
+        registration.setCancelledBy(registration.getUser().getId());
+        registrationRepository.saveAndFlush(registration);
+        auditService.record(AuditAction.CANCEL_REGISTRATION, "REGISTRATION", registration.getId(),
+                before, RegistrationSnapshot.of(registration));
     }
 
-    private void assertSelfCancelAllowed(Registration registration, Event event, Instant now) {
-        RegistrationStatus status = registration.getStatus();
-        if (status != RegistrationStatus.WAITLISTED
-                && status != RegistrationStatus.PENDING_PAYMENT
-                && status != RegistrationStatus.CONFIRMED) {
-            throw new BusinessException(MsgCode.MSG_12);
-        }
-        if (status == RegistrationStatus.WAITLISTED) {
-            return;
-        }
-        if (!Boolean.TRUE.equals(event.getSelfCancelEnabled())) {
-            throw new BusinessException(MsgCode.MSG_14);
-        }
-        int hours = event.getSelfCancelBeforeHours() == null ? 0 : event.getSelfCancelBeforeHours();
-        Instant deadline = event.getStartAt().minus(hours, ChronoUnit.HOURS);
-        if (!now.isBefore(deadline)) {
-            throw new BusinessException(MsgCode.MSG_13);
+    private Event lockEventOf(String code) {
+        return registrationRepository.findEventIdByCode(code)
+                .flatMap(eventRepository::findByIdForUpdate)
+                .orElseThrow(() -> new NotFoundException(MsgCode.REGISTRATION_NOT_FOUND));
+    }
+
+    private Registration lockOwned(String code) {
+        Registration registration = registrationRepository.findByCodeForUpdate(code)
+                .orElseThrow(() -> new NotFoundException(MsgCode.REGISTRATION_NOT_FOUND));
+        assertOwner(registration);
+        return registration;
+    }
+
+    /** Vé của người khác trả 404, không để lộ là vé có tồn tại (SRS mục 10). */
+    private void assertOwner(Registration registration) {
+        if (!registration.getUser().getId().equals(SecurityUtils.requireCurrentUserId())) {
+            throw new NotFoundException(MsgCode.REGISTRATION_NOT_FOUND);
         }
     }
 
-    private Instant holdExpiresAt(Instant now, Event event) {
-        Instant byHold = now.plus(event.getHoldHours(), ChronoUnit.HOURS);
-        return byHold.isBefore(event.getStartAt()) ? byHold : event.getStartAt();
+    private User currentUser() {
+        return userRepository.findById(SecurityUtils.requireCurrentUserId())
+                .orElseThrow(() -> new NotFoundException(MsgCode.USER_NOT_FOUND));
     }
 
-    private User requireAttendee() {
-        EventHubPrincipal principal = currentPrincipal();
-        if (principal.getRole() != UserRole.ATTENDEE) {
-            throw new BusinessException(MsgCode.MSG_01);
+    private static Set<RegistrationStatus> statusesOf(MyRegistrationQueryDTO query) {
+        if (query.getStatus() != null) {
+            return EnumSet.of(query.getStatus());
         }
-        return userRepository.findById(principal.getUserId())
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_40));
-    }
-
-    private EventHubPrincipal currentPrincipal() {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !(auth.getPrincipal() instanceof EventHubPrincipal principal)) {
-            throw new BusinessException(MsgCode.MSG_01);
+        if (query.getGroup() == MyRegistrationQueryDTO.Group.ACTIVE) {
+            return RegistrationStatus.ACTIVE;
         }
-        return principal;
-    }
-
-    private void assertOwner(Registration registration, User user) {
-        if (!registration.getUser().getId().equals(user.getId())) {
-            throw new NotFoundException(MsgCode.MSG_15);
+        if (query.getGroup() == MyRegistrationQueryDTO.Group.HISTORY) {
+            return EnumSet.complementOf(EnumSet.copyOf(RegistrationStatus.ACTIVE));
         }
+        return EnumSet.allOf(RegistrationStatus.class);
     }
 }

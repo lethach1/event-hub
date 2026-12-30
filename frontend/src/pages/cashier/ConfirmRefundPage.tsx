@@ -1,127 +1,153 @@
-import { Button, Card, Descriptions, Form, Input, InputNumber, Radio, Result, Space, Spin, Typography, message } from 'antd'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
-import { useMemo, useState } from 'react'
+import { Alert, Button, Descriptions, Form, Input, InputNumber, Radio, message } from 'antd'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { cashierApi } from '../../api/cashier'
-import { PageHeader } from '../../components/PageHeader'
 import { MoneyText } from '../../components/MoneyText'
-import { formatDateTime } from '../../utils/datetime'
-import { showApiError } from '../../utils/error'
-import type { RefundConfirm } from '../../types/cashier'
+import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
+import type { CashierRegistration, ConfirmRefundPayload } from '../../types/cashier'
+import { showFormError } from '../../utils/error'
+import { paymentMethodLabels, toOptions } from '../../utils/labels'
+import { moneyInputProps } from '../../utils/moneyInput'
 
 export function ConfirmRefundPage() {
   const { code = '' } = useParams()
-  const [result, setResult] = useState<RefundConfirm | null>(null)
-  const [penalty, setPenalty] = useState(0)
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['cashier-refund', code],
-    queryFn: async () => {
-      const page = await cashierApi.refunds({ q: code, page: 0, size: 20 })
-      return page.items.find((i) => i.code === code) ?? null
-    },
-    enabled: Boolean(code),
-  })
-
-  const refundAmount = useMemo(() => Math.max(0, (data?.amountDue ?? 0) - penalty), [data?.amountDue, penalty])
-
-  const mut = useMutation({
-    mutationFn: (values: {
-      method: 'CASH' | 'TRANSFER'
-      penaltyAmount: number
-      penaltyReason?: string
-      transactionRef?: string
-      note?: string
-    }) => cashierApi.confirmRefund(code, values),
-    onSuccess: (res) => {
-      message.success('Đã lập phiếu chi')
-      setResult(res)
-    },
-    onError: showApiError,
-  })
-
-  if (isLoading) return <Spin />
-  if (!data) return <Result status="404" title="Không tìm thấy đăng ký chờ hoàn" />
-
-  if (result) {
-    return (
-      <div>
-        <PageHeader
-          title="Phiếu chi"
-          extra={
-            <Button className="no-print" type="primary" onClick={() => window.print()}>
-              In phiếu
-            </Button>
-          }
-        />
-        <Card>
-          <Descriptions bordered column={1}>
-            <Descriptions.Item label="Mã PC">{result.payout.code}</Descriptions.Item>
-            <Descriptions.Item label="Hoàn"><MoneyText value={result.payout.refundAmount} /></Descriptions.Item>
-            <Descriptions.Item label="Phạt"><MoneyText value={result.payout.penaltyAmount} /></Descriptions.Item>
-            <Descriptions.Item label="Thời gian">{formatDateTime(result.payout.createdAt)}</Descriptions.Item>
-          </Descriptions>
-        </Card>
-        <div className="no-print" style={{ marginTop: 16 }}>
-          <Link to="/thu-ngan/hoan-tien">
-            <Button>Về danh sách</Button>
-          </Link>
-        </div>
-      </div>
-    )
-  }
+  const query = useQuery({ queryKey: ['cashier-registration', code], queryFn: () => cashierApi.registration(code) })
 
   return (
-    <div>
-      <PageHeader title={`Xử lý hoàn · ${code}`} />
-      <Card>
-        <Descriptions bordered column={1} size="small" style={{ marginBottom: 16 }}>
-          <Descriptions.Item label="Người tham dự">{data.attendeeName}</Descriptions.Item>
-          <Descriptions.Item label="Sự kiện">{data.eventTitle}</Descriptions.Item>
-          <Descriptions.Item label="Đã thu"><MoneyText value={data.amountDue} /></Descriptions.Item>
-        </Descriptions>
-        <Form
-          layout="vertical"
-          initialValues={{ method: 'CASH', penaltyAmount: 0 }}
-          onFinish={(v) => mut.mutate({ ...v, penaltyAmount: penalty })}
-          style={{ maxWidth: 420 }}
-        >
-          <Form.Item name="method" label="Phương thức" rules={[{ required: true }]}>
-            <Radio.Group
-              options={[
-                { value: 'CASH', label: 'Tiền mặt' },
-                { value: 'TRANSFER', label: 'Chuyển khoản' },
+    <div style={{ maxWidth: 640 }}>
+      <PageHeader title="Xử lý hoàn tiền" subtitle={<span className="mono">{code}</span>} />
+      <PageState query={query} notFound="Không tìm thấy lượt đăng ký này.">
+        {(registration) => (
+          <div className="panel">
+            <Descriptions
+              column={1}
+              size="small"
+              style={{ marginBottom: 16 }}
+              items={[
+                { key: 'name', label: 'Người đăng ký', children: registration.attendeeName },
+                {
+                  key: 'contact',
+                  label: 'Liên hệ',
+                  children: `${registration.attendeePhone} · ${registration.attendeeEmail}`,
+                },
+                { key: 'event', label: 'Sự kiện', children: registration.eventTitle },
+                { key: 'received', label: 'Số đã thu', children: <MoneyText value={registration.amountReceived} /> },
+                {
+                  key: 'receipt',
+                  label: 'Phiếu thu gốc',
+                  children: registration.receiptCode ? (
+                    <Link to={`/ledger/${registration.receiptCode}`} className="mono">
+                      {registration.receiptCode}
+                    </Link>
+                  ) : (
+                    '—'
+                  ),
+                },
+                {
+                  key: 'by',
+                  label: 'Người hủy',
+                  children: registration.cancelledByOrganizer
+                    ? `Ban tổ chức${registration.cancelledByName ? ` (${registration.cancelledByName})` : ''}`
+                    : registration.cancelledByName || 'Người tham gia',
+                },
+                { key: 'reason', label: 'Lý do hủy', children: registration.cancelReason || '—' },
               ]}
             />
-          </Form.Item>
-          <Form.Item label="Tiền phạt">
-            <InputNumber
-              min={0}
-              max={data.amountDue}
-              value={penalty}
-              onChange={(v) => setPenalty(Number(v || 0))}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-          <Form.Item name="penaltyReason" label="Lý do phạt">
-            <Input />
-          </Form.Item>
-          <Space direction="vertical" style={{ marginBottom: 16 }}>
-            <Typography.Text>
-              Số hoàn: <MoneyText value={refundAmount} />
-            </Typography.Text>
-          </Space>
-          <Form.Item name="transactionRef" label="Mã giao dịch">
-            <Input />
-          </Form.Item>
-          <Form.Item name="note" label="Ghi chú">
-            <Input.TextArea rows={2} />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={mut.isPending}>
-            Xác nhận hoàn tiền
-          </Button>
-        </Form>
-      </Card>
+            {registration.status === 'REFUND_PENDING' ? (
+              <RefundForm registration={registration} />
+            ) : (
+              <Alert
+                type="error"
+                showIcon
+                title="Lượt đăng ký này không ở trạng thái chờ hoàn tiền"
+                description={<Link to="/cashier/refunds">Về danh sách chờ hoàn tiền</Link>}
+              />
+            )}
+          </div>
+        )}
+      </PageState>
     </div>
+  )
+}
+
+function RefundForm({ registration }: { registration: CashierRegistration }) {
+  const { code, penaltyLocked } = registration
+  const received = registration.amountReceived ?? 0
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [form] = Form.useForm<ConfirmRefundPayload>()
+  const penalty = Form.useWatch('penaltyAmount', form) ?? 0
+  const penaltyValid = penalty >= 0 && penalty <= received
+
+  const confirm = useMutation({
+    mutationFn: (values: ConfirmRefundPayload) => cashierApi.confirmRefund(code, values),
+    onSuccess: ({ data, message: text }) => {
+      message.success(text ?? `Đã lập phiếu chi ${data.payout.code}`)
+      queryClient.invalidateQueries({ queryKey: ['cashier-refunds'] })
+      queryClient.removeQueries({ queryKey: ['cashier-registration', code] })
+      navigate(`/ledger/${data.payout.code}`, { replace: true })
+    },
+    onError: (e) => {
+      showFormError(form, e)
+      queryClient.invalidateQueries({ queryKey: ['cashier-registration', code] })
+    },
+  })
+
+  return (
+    <Form
+      form={form}
+      layout="vertical"
+      requiredMark={false}
+      initialValues={{ method: 'CASH', penaltyAmount: 0 }}
+      onFinish={(v) =>
+        confirm.mutate({ ...v, penaltyReason: v.penaltyAmount > 0 ? v.penaltyReason : undefined })
+      }
+    >
+      <Form.Item
+        name="penaltyAmount"
+        label="Tiền phạt"
+        extra={penaltyLocked ? 'Ban tổ chức hủy sự kiện nên hoàn đủ, tiền phạt khóa ở 0đ.' : undefined}
+        rules={[
+          { required: true, message: 'Nhập tiền phạt, tối thiểu 0đ' },
+          { type: 'integer', min: 0, max: received, message: 'Tiền phạt phải từ 0đ đến số tiền đã thu' },
+        ]}
+      >
+        <InputNumber<number>
+          {...moneyInputProps}
+          size="large"
+          disabled={penaltyLocked}
+          style={{ width: '100%', fontSize: 24 }}
+        />
+      </Form.Item>
+      {penalty > 0 ? (
+        <Form.Item
+          name="penaltyReason"
+          label="Lý do phạt"
+          rules={[
+            { required: true, whitespace: true, message: 'Nhập lý do khi có tiền phạt' },
+            { max: 255, message: 'Tối đa 255 ký tự' },
+          ]}
+        >
+          <Input />
+        </Form.Item>
+      ) : null}
+      <div className="refund-total" aria-live="polite">
+        <span className="muted">Số thực hoàn</span>
+        <strong>{penaltyValid ? <MoneyText value={received - penalty} /> : '—'}</strong>
+        {penaltyValid && penalty > 0 && penalty === received ? (
+          <span>Không phải trả tiền; vẫn lập phiếu chi 0đ để ghi nhận tiền phạt.</span>
+        ) : null}
+      </div>
+      <Form.Item name="method" label="Hình thức trả">
+        <Radio.Group options={toOptions(paymentMethodLabels)} />
+      </Form.Item>
+      <Form.Item name="transactionRef" label="Mã giao dịch" rules={[{ max: 100, message: 'Tối đa 100 ký tự' }]}>
+        <Input placeholder="Mã giao dịch ngân hàng, nếu chuyển khoản" />
+      </Form.Item>
+      <Button type="primary" size="large" htmlType="submit" loading={confirm.isPending}>
+        {confirm.isPending ? 'Đang xử lý…' : 'Xác nhận đã trả'}
+      </Button>
+    </Form>
   )
 }

@@ -1,86 +1,162 @@
-import { Button, Input, Table, Tag } from 'antd'
-import { useQuery } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Button, Select, Table, Tag } from 'antd'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { cashierApi } from '../../api/cashier'
-import { PageHeader } from '../../components/PageHeader'
-import { RegistrationStatusTag } from '../../components/StatusTag'
+import { ledgerApi } from '../../api/ledger'
+import { EmptyState } from '../../components/EmptyState'
 import { MoneyText } from '../../components/MoneyText'
-import { formatDateTime, hoursUntil } from '../../utils/datetime'
-import type { RegistrationStatus } from '../../types/enums'
+import { PageHeader } from '../../components/PageHeader'
+import { PageState } from '../../components/PageState'
+import { SearchBox } from '../../components/SearchBox'
+import { RegistrationStatusTag } from '../../components/StatusTag'
 import type { CashierRegistration } from '../../types/cashier'
+import { formatDateTime, formatRemaining, hoursUntil } from '../../utils/datetime'
+import { registrationStatuses, registrationStatusLabels, toOptions } from '../../utils/labels'
+import { usePageInRange, useSearchFilters } from '../../utils/searchFilters'
+
+const PAGE_SIZE = 20
+const URGENT_HOURS = 6
+
+function isUrgent(row: CashierRegistration): boolean {
+  const hours = row.status === 'PENDING_PAYMENT' ? hoursUntil(row.holdExpiresAt) : null
+  return hours != null && hours < URGENT_HOURS
+}
 
 export function CashierLookupPage() {
-  const [params, setParams] = useSearchParams()
-  const q = params.get('q') || undefined
-  const page = Number(params.get('page') || '0')
+  const filters = useSearchFilters()
+  const q = filters.text('q')
+  const eventId = filters.id('eventId')
+  const allStatuses = filters.text('status') === 'ALL'
+  const status = filters.choice('status', registrationStatuses) ?? 'PENDING_PAYMENT'
+  const search = {
+    q,
+    eventId,
+    status: allStatuses ? undefined : status,
+    allStatuses: allStatuses || undefined,
+    page: filters.page,
+    size: PAGE_SIZE,
+  }
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['cashier-registrations', q, page],
-    queryFn: () => cashierApi.registrations({ q, page, size: 20 }),
+  const { data: events } = useQuery({ queryKey: ['ledger-events'], queryFn: ledgerApi.events })
+  const query = useQuery({
+    queryKey: ['cashier-registrations', search],
+    queryFn: () => cashierApi.registrations(search),
+    placeholderData: keepPreviousData,
   })
+  usePageInRange(filters, query.data)
 
   return (
-    <div>
-      <PageHeader title="Tra cứu đăng ký / chờ thu" />
-      <Input.Search
-        defaultValue={q}
-        placeholder="Mã vé / email / SĐT / tên"
-        allowClear
-        onSearch={(value) => setParams({ q: value || '', page: '0' })}
-        style={{ maxWidth: 360, marginBottom: 16 }}
-      />
-      <Table<CashierRegistration>
-        rowKey="code"
-        loading={isLoading}
-        dataSource={data?.items}
-        rowClassName={(row) => {
-          const h = hoursUntil(row.holdExpiresAt)
-          return h != null && h < 6 && h >= 0 ? 'cashier-urgent' : ''
-        }}
-        pagination={{
-          current: page + 1,
-          pageSize: 20,
-          total: data?.totalElements,
-          onChange: (p) => setParams({ q: q || '', page: String(p - 1) }),
-        }}
-        columns={[
-          { title: 'Mã', dataIndex: 'code' },
-          { title: 'Người tham dự', dataIndex: 'attendeeName' },
-          { title: 'Sự kiện', dataIndex: 'eventTitle' },
-          {
-            title: 'Trạng thái',
-            dataIndex: 'status',
-            render: (s: RegistrationStatus) => <RegistrationStatusTag status={s} />,
-          },
-          { title: 'Số tiền', dataIndex: 'amountDue', render: (v: number) => <MoneyText value={v} /> },
-          {
-            title: 'Hết hạn giữ',
-            dataIndex: 'holdExpiresAt',
-            render: (v: string, row) => {
-              const h = hoursUntil(v)
-              return (
-                <span>
-                  {formatDateTime(v)}{' '}
-                  {h != null && h < 6 && h >= 0 ? <Tag color="red">&lt;6h</Tag> : null}
-                  {row.status === 'PENDING_PAYMENT' ? null : null}
-                </span>
-              )
-            },
-          },
-          {
-            title: '',
-            render: (_, row) =>
-              row.status === 'PENDING_PAYMENT' ? (
-                <Link to={`/thu-ngan/thu/${row.code}`}>
-                  <Button type="primary" size="small">
-                    Thu tiền
-                  </Button>
-                </Link>
-              ) : null,
-          },
-        ]}
-      />
-      <style>{`.cashier-urgent td { background: #fff7e6 !important; }`}</style>
-    </div>
+    <>
+      <PageHeader title="Tra cứu lượt đăng ký" />
+      <div className="filters">
+        <label>
+          Tìm kiếm
+          <SearchBox
+            value={q}
+            placeholder="Mã đăng ký, tên, email, số điện thoại"
+            onSearch={(value) => filters.setFilter({ q: value })}
+          />
+        </label>
+        <label>
+          Sự kiện
+          <Select
+            allowClear
+            showSearch={{ optionFilterProp: 'label' }}
+            placeholder="Tất cả"
+            style={{ width: 260 }}
+            value={eventId}
+            options={(events ?? []).map((e) => ({ value: e.id, label: e.title }))}
+            onChange={(v) => filters.setFilter({ eventId: v })}
+          />
+        </label>
+        <label>
+          Trạng thái
+          <Select
+            style={{ width: 180 }}
+            value={allStatuses ? 'ALL' : status}
+            options={[{ value: 'ALL', label: 'Tất cả' }, ...toOptions(registrationStatusLabels)]}
+            onChange={(v) => filters.setFilter({ status: v })}
+          />
+        </label>
+      </div>
+      <PageState query={query}>
+        {(page) => (
+          <Table<CashierRegistration>
+            className="table-striped"
+            size="middle"
+            rowKey="code"
+            loading={query.isPlaceholderData}
+            dataSource={page.items}
+            scroll={{ x: 1000 }}
+            locale={{ emptyText: <EmptyState description="Không có lượt đăng ký nào khớp bộ lọc" /> }}
+            rowClassName={(row) => (isUrgent(row) ? 'row-urgent' : '')}
+            pagination={filters.pagination(page.totalElements, PAGE_SIZE)}
+            columns={[
+              { title: 'Mã đăng ký', dataIndex: 'code', render: (v: string) => <span className="mono">{v}</span> },
+              {
+                title: 'Người đăng ký',
+                dataIndex: 'attendeeName',
+                render: (name: string, row) => (
+                  <>
+                    {name}
+                    <div className="muted">
+                      {row.attendeePhone} · {row.attendeeEmail}
+                    </div>
+                  </>
+                ),
+              },
+              { title: 'Sự kiện', dataIndex: 'eventTitle' },
+              {
+                title: 'Phải trả',
+                dataIndex: 'amountDue',
+                align: 'right',
+                render: (v: number) => <MoneyText value={v} />,
+              },
+              {
+                title: 'Trạng thái',
+                dataIndex: 'status',
+                render: (s: CashierRegistration['status']) => <RegistrationStatusTag status={s} />,
+              },
+              {
+                title: 'Hạn giữ chỗ',
+                dataIndex: 'holdExpiresAt',
+                render: (v: string | null, row) =>
+                  row.status === 'PENDING_PAYMENT' ? (
+                    <>
+                      {formatDateTime(v)}
+                      <div>
+                        {isUrgent(row) ? <Tag color="warning">Sắp hết hạn</Tag> : null}
+                        Còn {formatRemaining(v)}
+                      </div>
+                    </>
+                  ) : (
+                    '—'
+                  ),
+              },
+              {
+                title: '',
+                render: (_, row) => {
+                  if (row.status === 'PENDING_PAYMENT') {
+                    return (
+                      <Link to={`/cashier/payments/${row.code}`}>
+                        <Button size="small">Thu tiền</Button>
+                      </Link>
+                    )
+                  }
+                  if (row.status === 'REFUND_PENDING') {
+                    return (
+                      <Link to={`/cashier/refunds/${row.code}`}>
+                        <Button size="small">Hoàn tiền</Button>
+                      </Link>
+                    )
+                  }
+                  return row.receiptCode ? <Link to={`/ledger/${row.receiptCode}`}>Xem phiếu thu</Link> : null
+                },
+              },
+            ]}
+          />
+        )}
+      </PageState>
+    </>
   )
 }

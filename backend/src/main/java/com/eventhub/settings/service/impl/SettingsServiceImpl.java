@@ -3,6 +3,7 @@ package com.eventhub.settings.service.impl;
 import com.eventhub.settings.entity.SystemSetting;
 import com.eventhub.settings.repo.SystemSettingRepository;
 import com.eventhub.settings.service.SettingsService;
+import com.eventhub.settings.vo.OrganizationVO;
 import com.eventhub.settings.vo.PaymentInfoVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -24,8 +25,7 @@ public class SettingsServiceImpl implements SettingsService {
         List<String> keys = List.of(
                 "org.name", "org.address", "payment.bank_name",
                 "payment.account_no", "payment.account_name", "payment.transfer_note_template");
-        Map<String, String> map = systemSettingRepository.findBySettingKeyIn(keys).stream()
-                .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue, (a, b) -> a));
+        Map<String, String> map = values(keys);
         return PaymentInfoVO.builder()
                 .orgName(map.getOrDefault("org.name", ""))
                 .orgAddress(map.getOrDefault("org.address", ""))
@@ -34,5 +34,16 @@ public class SettingsServiceImpl implements SettingsService {
                 .accountName(map.getOrDefault("payment.account_name", ""))
                 .transferNoteTemplate(map.getOrDefault("payment.transfer_note_template", "Nội dung CK: {code}"))
                 .build();
+    }
+
+    @Override
+    public OrganizationVO organization() {
+        Map<String, String> map = values(List.of("org.name", "org.address"));
+        return new OrganizationVO(map.getOrDefault("org.name", ""), map.getOrDefault("org.address", ""));
+    }
+
+    private Map<String, String> values(List<String> keys) {
+        return systemSettingRepository.findBySettingKeyIn(keys).stream()
+                .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue, (a, b) -> a));
     }
 }

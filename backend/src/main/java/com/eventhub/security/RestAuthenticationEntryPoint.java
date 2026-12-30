@@ -24,6 +24,6 @@ public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
                          AuthenticationException authException) throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(response.getOutputStream(), ApiResponse.fail(MsgCode.MSG_02));
+        objectMapper.writeValue(response.getOutputStream(), ApiResponse.fail(MsgCode.UNAUTHENTICATED));
     }
 }

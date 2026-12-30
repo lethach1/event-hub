@@ -51,10 +51,11 @@ public class Event extends AbstractAuditEntity {
     @Column(name = "online_link", length = 255)
     private String onlineLink;
 
-    @Column(name = "start_at", nullable = false)
+    /** Chỉ bản nháp vừa nhân bản mới được để trống thời gian (UC-18). */
+    @Column(name = "start_at")
     private Instant startAt;
 
-    @Column(name = "end_at", nullable = false)
+    @Column(name = "end_at")
     private Instant endAt;
 
     @Column(name = "register_open_at")
@@ -102,6 +103,10 @@ public class Event extends AbstractAuditEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private EventStatus status = EventStatus.DRAFT;
+
+    /** Sự kiện kết thúc khi đang ẩn: COMPLETED nhưng vẫn chỉ Admin xem được. */
+    @Column(nullable = false)
+    private Boolean unlisted = false;
 
     @Column(name = "cancel_reason", length = 255)
     private String cancelReason;

@@ -26,10 +26,18 @@ class RegistrationStateMachineTest {
     }
 
     @Test
+    void allowsClosingCheckedInTicketsWhenEventIsCancelled() {
+        assertDoesNotThrow(() -> stateMachine.assertTransition(
+                RegistrationStatus.CHECKED_IN, RegistrationStatus.REFUND_PENDING));
+        assertDoesNotThrow(() -> stateMachine.assertTransition(
+                RegistrationStatus.CHECKED_IN, RegistrationStatus.CANCELLED));
+    }
+
+    @Test
     void rejectsCheckedInToConfirmed() {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> stateMachine.assertTransition(
                         RegistrationStatus.CHECKED_IN, RegistrationStatus.CONFIRMED));
-        assertEquals(MsgCode.MSG_12, ex.getMsgCode());
+        assertEquals(MsgCode.REGISTRATION_INVALID_STATE, ex.getMsgCode());
     }
 }

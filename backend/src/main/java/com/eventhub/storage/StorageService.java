@@ -9,5 +9,12 @@ public interface StorageService {
      */
     String storeCover(MultipartFile file);
 
+    /**
+     * Nhân bản ảnh thành file riêng để xóa hoặc đổi ảnh của sự kiện này không ảnh hưởng sự kiện kia.
+     *
+     * @return đường dẫn ảnh mới, hoặc null nếu không có ảnh nguồn
+     */
+    String copyCover(String relativePath);
+
     void deleteIfExists(String relativePath);
 }

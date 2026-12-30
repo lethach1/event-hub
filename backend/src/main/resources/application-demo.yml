@@ -10,7 +10,7 @@ spring:
 
 app:
   jwt:
-    secret: eventhub-demo-secret-change-me-must-be-at-least-256-bits-long!!
+    secret: ${APP_JWT_SECRET:}
     expiration-ms: 86400000
   cors:
     origins:

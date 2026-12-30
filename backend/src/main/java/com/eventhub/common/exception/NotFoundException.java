@@ -1,19 +1,10 @@
 package com.eventhub.common.exception;
 
 import com.eventhub.common.msg.MsgCode;
-import lombok.Getter;
 
-@Getter
-public class NotFoundException extends RuntimeException {
-
-    private final MsgCode msgCode;
+public class NotFoundException extends BusinessException {
 
     public NotFoundException(MsgCode msgCode) {
-        super(msgCode.getMessage());
-        this.msgCode = msgCode;
-    }
-
-    public NotFoundException() {
-        this(MsgCode.MSG_06);
+        super(msgCode);
     }
 }

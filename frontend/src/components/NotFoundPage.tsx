@@ -1,12 +1,12 @@
 import { Button, Result } from 'antd'
 import { Link } from 'react-router-dom'
 
-export function NotFoundPage() {
+export function NotFoundPage({ message = 'Trang không tồn tại hoặc đã được gỡ.' }: { message?: string }) {
   return (
     <Result
       status="404"
-      title="404"
-      subTitle="Trang không tồn tại"
+      title="Không tìm thấy"
+      subTitle={message}
       extra={
         <Link to="/">
           <Button type="primary">Về trang chủ</Button>

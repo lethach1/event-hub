@@ -1,45 +1,69 @@
-import { Col, Row, Spin, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { eventsApi } from '../../api/events'
-import { EventCard } from '../../components/EventCard'
 import { EmptyState } from '../../components/EmptyState'
+import { EventCard } from '../../components/EventCard'
+import { PageState } from '../../components/PageState'
+import { useOrganization } from '../../utils/useOrganization'
+import type { EventListItem } from '../../types/event'
 
 export function HomePage() {
-  const { data, isLoading } = useQuery({ queryKey: ['home'], queryFn: eventsApi.home })
-  const upcoming = data?.upcoming ?? []
-  const fewSeats = upcoming.filter((e) => e.seatsLeft > 0 && e.seatsLeft <= Math.max(5, Math.ceil(e.capacity * 0.2)))
-
-  if (isLoading) return <Spin />
+  const query = useQuery({ queryKey: ['home'], queryFn: eventsApi.home })
+  const org = useOrganization()
 
   return (
-    <div>
-      <Typography.Title level={2}>Sắp diễn ra</Typography.Title>
-      {upcoming.length === 0 ? (
-        <EmptyState description="Chưa có sự kiện sắp diễn ra" />
-      ) : (
-        <Row gutter={[16, 16]}>
-          {upcoming.slice(0, 8).map((event) => (
-            <Col xs={24} sm={12} md={8} lg={6} key={event.id}>
-              <EventCard event={event} />
-            </Col>
-          ))}
-        </Row>
-      )}
+    <>
+      <section className="intro">
+        <h1>{org?.name || 'EventHub'}</h1>
+        <p className="muted" style={{ margin: 0, fontSize: 17 }}>
+          Đăng ký, giữ chỗ và nhận vé cho các sự kiện của chúng tôi tại một nơi.
+        </p>
+      </section>
+      <PageState query={query}>
+        {(home) => (
+          <>
+            <EventSection
+              title="Sự kiện sắp diễn ra"
+              moreTo="/events"
+              events={home.upcoming}
+              empty="Chưa có sự kiện nào đang mở đăng ký. Mời bạn quay lại sau."
+            />
+            {home.fewSeats.length > 0 ? (
+              <EventSection title="Sắp hết chỗ" moreTo="/events?hasSeats=1" events={home.fewSeats} />
+            ) : null}
+          </>
+        )}
+      </PageState>
+    </>
+  )
+}
 
-      <Typography.Title level={2} style={{ marginTop: 40 }}>
-        Còn ít chỗ
-      </Typography.Title>
-      {fewSeats.length === 0 ? (
-        <EmptyState description="Không có sự kiện sắp hết chỗ" />
+function EventSection({
+  title,
+  moreTo,
+  events,
+  empty,
+}: {
+  title: string
+  moreTo: string
+  events: EventListItem[]
+  empty?: string
+}) {
+  return (
+    <section style={{ marginBottom: 40 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <h2 className="section-title">{title}</h2>
+        <Link to={moreTo}>Xem tất cả</Link>
+      </div>
+      {events.length === 0 ? (
+        <EmptyState description={empty} />
       ) : (
-        <Row gutter={[16, 16]}>
-          {fewSeats.slice(0, 8).map((event) => (
-            <Col xs={24} sm={12} md={8} lg={6} key={event.id}>
-              <EventCard event={event} />
-            </Col>
+        <div className="event-grid">
+          {events.map((event) => (
+            <EventCard key={event.id} event={event} />
           ))}
-        </Row>
+        </div>
       )}
-    </div>
+    </section>
   )
 }

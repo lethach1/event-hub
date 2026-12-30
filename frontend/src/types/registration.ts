@@ -1,4 +1,4 @@
-import type { RegistrationStatus } from './enums'
+import type { EventFormat, EventStatus, RegistrationStatus } from './enums'
 
 export interface RegistrationListItem {
   id: number
@@ -6,11 +6,16 @@ export interface RegistrationListItem {
   eventId: number
   eventTitle: string
   eventStartAt: string
+  eventEndAt: string
   status: RegistrationStatus
   amountDue: number
   registeredAt: string
   holdExpiresAt?: string | null
+  canCancel: boolean
+  canFeedback: boolean
 }
+
+export type RegistrationGroup = 'ACTIVE' | 'HISTORY'
 
 export interface RegistrationDetail {
   id: number
@@ -18,9 +23,13 @@ export interface RegistrationDetail {
   qrToken?: string | null
   eventId: number
   eventTitle: string
+  eventStatus: EventStatus
+  eventPageVisible: boolean
+  eventFormat: EventFormat
   eventStartAt: string
   eventEndAt: string
   eventLocation?: string | null
+  eventOnlineLink?: string | null
   ticketPrice: number
   status: RegistrationStatus
   amountDue: number
@@ -28,7 +37,26 @@ export interface RegistrationDetail {
   registeredAt: string
   checkedInAt?: string | null
   cancelReason?: string | null
+  cancelledByOrganizer?: boolean | null
   createdAt?: string
+  updatedAt?: string
+  waitlistPosition?: number | null
+  canCancel: boolean
+  cancelDeadline?: string | null
+  receiptCode?: string | null
+  amountReceived?: number | null
+  payoutCode?: string | null
+  penaltyAmount?: number | null
+  penaltyReason?: string | null
+  refundAmount?: number | null
+  canFeedback: boolean
+  feedbackRating?: number | null
+  feedbackComment?: string | null
+}
+
+export interface Organization {
+  name: string
+  address: string
 }
 
 export interface PaymentInfo {

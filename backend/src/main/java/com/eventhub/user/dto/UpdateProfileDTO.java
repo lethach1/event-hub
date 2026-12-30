@@ -1,5 +1,6 @@
 package com.eventhub.user.dto;
 
+import com.eventhub.common.validation.ValidationRules;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -10,12 +11,19 @@ import lombok.Setter;
 @Setter
 public class UpdateProfileDTO {
 
-    @NotBlank(message = "Họ tên bắt buộc")
-    @Size(max = 100, message = "Họ tên tối đa 100 ký tự")
+    @NotBlank(message = ValidationRules.NAME_MESSAGE)
+    @Size(min = 2, max = 100, message = ValidationRules.NAME_MESSAGE)
     private String fullName;
 
-    @NotBlank(message = "Số điện thoại bắt buộc")
-    @Size(max = 15)
-    @Pattern(regexp = "^[0-9+()\\-\\s]{8,15}$", message = "Số điện thoại không hợp lệ")
+    @NotBlank(message = ValidationRules.PHONE_MESSAGE)
+    @Pattern(regexp = ValidationRules.PHONE_REGEX, message = ValidationRules.PHONE_MESSAGE)
     private String phone;
+
+    public void setFullName(String fullName) {
+        this.fullName = ValidationRules.trim(fullName);
+    }
+
+    public void setPhone(String phone) {
+        this.phone = ValidationRules.trim(phone);
+    }
 }

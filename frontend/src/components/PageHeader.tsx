@@ -1,4 +1,3 @@
-import { Typography } from 'antd'
 import type { ReactNode } from 'react'
 
 export function PageHeader({
@@ -6,19 +5,15 @@ export function PageHeader({
   extra,
   subtitle,
 }: {
-  title: string
-  subtitle?: string
+  title: ReactNode
+  subtitle?: ReactNode
   extra?: ReactNode
 }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
+    <div className="page-header">
       <div>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          {title}
-        </Typography.Title>
-        {subtitle ? (
-          <Typography.Text type="secondary">{subtitle}</Typography.Text>
-        ) : null}
+        <h1>{title}</h1>
+        {subtitle ? <div className="muted">{subtitle}</div> : null}
       </div>
       {extra}
     </div>

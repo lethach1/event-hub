@@ -16,6 +16,10 @@ public class AppProperties {
     private final Jwt jwt = new Jwt();
     private final Cors cors = new Cors();
     private final Upload upload = new Upload();
+    private final Mail mail = new Mail();
+    private final Scheduler scheduler = new Scheduler();
+    /** Địa chỉ giao diện web, dùng để tạo link trong email. */
+    private String frontendUrl = "http://localhost:5173";
 
     @Getter
     @Setter
@@ -28,6 +32,19 @@ public class AppProperties {
     @Setter
     public static class Cors {
         private List<String> origins = new ArrayList<>(List.of("http://localhost:5173"));
+    }
+
+    @Getter
+    @Setter
+    public static class Mail {
+        private String from = "no-reply@eventhub.local";
+    }
+
+    @Getter
+    @Setter
+    public static class Scheduler {
+        /** Tắt lịch chạy tự động (vd khi chạy test); vẫn chạy tay được qua API. */
+        private boolean enabled = true;
     }
 
     @Getter

@@ -24,6 +24,11 @@ public class ApiResponse<T> {
         return new ApiResponse<>(true, null, null, data);
     }
 
+    /** Thành công kèm câu thông báo SRS mục 13 (vd MSG-13, MSG-23). */
+    public static <T> ApiResponse<T> ok(T data, MsgCode msgCode, Object... args) {
+        return new ApiResponse<>(true, msgCode.getCode(), msgCode.format(args), data);
+    }
+
     public static ApiResponse<Void> ok() {
         return new ApiResponse<>(true, null, null, null);
     }
@@ -34,6 +39,10 @@ public class ApiResponse<T> {
 
     public static <T> ApiResponse<T> fail(String code, String message) {
         return new ApiResponse<>(false, code, message, null);
+    }
+
+    public static <T> ApiResponse<T> fail(String code, String message, T data) {
+        return new ApiResponse<>(false, code, message, data);
     }
 
     public static ApiResponse<Map<String, List<FieldErrorItem>>> failValidation(List<FieldErrorItem> errors) {

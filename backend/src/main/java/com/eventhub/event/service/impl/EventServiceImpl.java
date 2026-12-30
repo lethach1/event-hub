@@ -1,29 +1,47 @@
 package com.eventhub.event.service.impl;
 
+import com.eventhub.cashier.repo.ReceiptRepository;
 import com.eventhub.category.entity.Category;
 import com.eventhub.category.repo.CategoryRepository;
 import com.eventhub.common.api.PageResponse;
 import com.eventhub.common.audit.AuditAction;
 import com.eventhub.common.audit.AuditService;
 import com.eventhub.common.exception.BusinessException;
+import com.eventhub.common.exception.FieldValidationException;
 import com.eventhub.common.exception.NotFoundException;
 import com.eventhub.common.msg.MsgCode;
 import com.eventhub.common.security.EventHubPrincipal;
+import com.eventhub.common.security.SecurityUtils;
+import com.eventhub.common.util.PageUtils;
 import com.eventhub.event.dto.EventCancelDTO;
 import com.eventhub.event.dto.EventCreateDTO;
 import com.eventhub.event.dto.EventQueryDTO;
 import com.eventhub.event.dto.EventUpdateDTO;
 import com.eventhub.event.entity.Event;
-import com.eventhub.event.entity.EventFormat;
 import com.eventhub.event.entity.EventStatus;
 import com.eventhub.event.mapper.EventMapper;
 import com.eventhub.event.repo.EventRepository;
 import com.eventhub.event.repo.EventSpecifications;
+import com.eventhub.event.service.EventCancelResult;
 import com.eventhub.event.service.EventService;
 import com.eventhub.event.service.EventStateMachine;
+import com.eventhub.event.service.EventValidator;
+import com.eventhub.event.service.RegistrationWindow;
+import com.eventhub.event.vo.EventCancelSummaryVO;
 import com.eventhub.event.vo.EventDetailVO;
 import com.eventhub.event.vo.EventListVO;
 import com.eventhub.event.vo.HomeVO;
+import com.eventhub.feedback.entity.Feedback;
+import com.eventhub.feedback.repo.FeedbackRepository;
+import com.eventhub.feedback.vo.ReviewVO;
+import com.eventhub.notification.NotificationService;
+import com.eventhub.notification.NotificationService.EventPlan;
+import com.eventhub.registration.entity.Registration;
+import com.eventhub.registration.entity.RegistrationStatus;
+import com.eventhub.registration.repo.RegistrationRepository;
+import com.eventhub.registration.service.RegistrationSnapshot;
+import com.eventhub.registration.service.RegistrationStateMachine;
+import com.eventhub.registration.service.WaitlistPromotionService;
 import com.eventhub.storage.StorageService;
 import com.eventhub.user.entity.UserRole;
 import lombok.RequiredArgsConstructor;
@@ -41,20 +59,47 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class EventServiceImpl implements EventService {
 
-    private static final Set<EventStatus> PUBLIC_STATUSES =
+    private static final int HOME_SIZE = 6;
+
+    /** Danh sách công khai. */
+    private static final Set<EventStatus> LISTED_STATUSES =
             EnumSet.of(EventStatus.PUBLISHED, EventStatus.ONGOING, EventStatus.COMPLETED);
+
+    /** SRS mục 10: chỉ Draft và Hidden bị ẩn với người không phải Admin. */
+    private static final Set<EventStatus> ADMIN_ONLY_STATUSES = EnumSet.of(EventStatus.DRAFT, EventStatus.HIDDEN);
+
+    private static final Set<RegistrationStatus> OPEN_REGISTRATIONS = EnumSet.of(
+            RegistrationStatus.WAITLISTED, RegistrationStatus.PENDING_PAYMENT, RegistrationStatus.CONFIRMED);
+
+    /** Các lượt đã thu tiền được hoàn khi Admin hủy sự kiện. */
+    private static final Set<RegistrationStatus> REFUNDABLE = EnumSet.of(
+            RegistrationStatus.CONFIRMED, RegistrationStatus.CHECKED_IN);
+
+    private static final Set<RegistrationStatus> CLOSED_WHEN_CANCELLED = EnumSet.of(
+            RegistrationStatus.WAITLISTED, RegistrationStatus.PENDING_PAYMENT,
+            RegistrationStatus.CONFIRMED, RegistrationStatus.CHECKED_IN);
 
     private final EventRepository eventRepository;
     private final CategoryRepository categoryRepository;
+    private final RegistrationRepository registrationRepository;
+    private final ReceiptRepository receiptRepository;
+    private final FeedbackRepository feedbackRepository;
     private final EventMapper eventMapper;
     private final EventStateMachine eventStateMachine;
+    private final RegistrationStateMachine registrationStateMachine;
+    private final EventValidator eventValidator;
+    private final WaitlistPromotionService waitlistPromotionService;
+    private final NotificationService notificationService;
     private final AuditService auditService;
     private final StorageService storageService;
     private final Clock appClock;
@@ -62,47 +107,51 @@ public class EventServiceImpl implements EventService {
     @Override
     public HomeVO home() {
         Instant now = Instant.now(appClock);
-        List<Event> events = eventRepository
-                .findTop12ByStatusInAndStartAtGreaterThanEqualOrderByStartAtAsc(
-                        EnumSet.of(EventStatus.PUBLISHED, EventStatus.ONGOING), now);
-        List<EventListVO> upcoming = events.stream().map(this::toListVO).toList();
-        return HomeVO.builder().upcoming(upcoming).build();
+        PageRequest top = PageRequest.of(0, HOME_SIZE);
+        return HomeVO.builder()
+                .upcoming(toListVOs(eventRepository.findUpcomingOpen(now, top)))
+                .fewSeats(toListVOs(eventRepository.findFewestSeatsOpen(now, top)))
+                .build();
     }
 
     @Override
     public PageResponse<EventListVO> listPublic(EventQueryDTO query) {
-        PageRequest pageable = pageRequest(query, 12);
-        Specification<Event> spec = EventSpecifications.fromQuery(query, PUBLIC_STATUSES);
-        Page<Event> page = eventRepository.findAll(spec, pageable);
-        List<EventListVO> items = page.getContent().stream()
-                .map(this::toListVO)
-                .filter(vo -> !Boolean.TRUE.equals(query.getHasSeats()) || vo.getSeatsLeft() > 0)
-                .toList();
-        if (Boolean.TRUE.equals(query.getHasSeats())) {
-            return PageResponse.of(items, page.getNumber(), page.getSize(), items.size());
-        }
-        return PageResponse.of(items, page.getNumber(), page.getSize(), page.getTotalElements());
-    }
-
-    @Override
-    public EventDetailVO getPublicDetail(Long id) {
-        Event event = findOrThrow(id);
-        if (!PUBLIC_STATUSES.contains(event.getStatus()) && !isAdmin()) {
-            throw new NotFoundException(MsgCode.MSG_07);
-        }
-        return toDetailVO(event);
+        return list(EventSpecifications.fromQuery(query, LISTED_STATUSES).and(EventSpecifications.listed()), query, 12);
     }
 
     @Override
     public PageResponse<EventListVO> listAdmin(EventQueryDTO query) {
-        PageRequest pageable = pageRequest(query, 20);
-        Specification<Event> spec = EventSpecifications.fromQuery(query, null);
-        Page<Event> page = eventRepository.findAll(spec, pageable);
-        return PageResponse.of(
-                page.getContent().stream().map(this::toListVO).toList(),
-                page.getNumber(),
-                page.getSize(),
-                page.getTotalElements());
+        Set<EventStatus> statuses = query.getStatus() == null ? null : EnumSet.of(query.getStatus());
+        return list(EventSpecifications.fromQuery(query, statuses), query, 20);
+    }
+
+    private PageResponse<EventListVO> list(Specification<Event> filter, EventQueryDTO query, int defaultSize) {
+        Page<Event> page = eventRepository.findAll(
+                filter.and(EventSpecifications.nearestFirst(Instant.now(appClock))),
+                PageUtils.of(query.getPage(), query.getSize(), defaultSize, Sort.unsorted()));
+        return PageResponse.of(toListVOs(page.getContent()),
+                page.getNumber(), page.getSize(), page.getTotalElements());
+    }
+
+    @Override
+    public EventDetailVO getPublicDetail(Long id) {
+        Event event = findVisible(id);
+        EventDetailVO.EventDetailVOBuilder vo = toDetailVO(event).toBuilder()
+                .averageRating(feedbackRepository.averageRating(id))
+                .reviewCount(feedbackRepository.countByEventId(id));
+        SecurityUtils.currentUserId()
+                .flatMap(userId -> registrationRepository
+                        .findFirstByUserIdAndEventIdAndActiveSlot(userId, id, (byte) 1))
+                .ifPresent(r -> vo.myRegistrationCode(r.getCode()).myRegistrationStatus(r.getStatus()));
+        return vo.build();
+    }
+
+    @Override
+    public PageResponse<ReviewVO> reviews(Long id, int page, int size) {
+        findVisible(id);
+        Page<Feedback> result = feedbackRepository.findByEventId(id, PageUtils.of(page, size, 10, Sort.unsorted()));
+        return PageResponse.of(result.getContent().stream().map(ReviewVO::of).toList(),
+                result.getNumber(), result.getSize(), result.getTotalElements());
     }
 
     @Override
@@ -113,81 +162,67 @@ public class EventServiceImpl implements EventService {
     @Override
     @Transactional
     public EventDetailVO create(EventCreateDTO dto) {
-        validateScheduleAndFormat(dto.getFormat(), dto.getLocation(), dto.getOnlineLink(),
-                dto.getStartAt(), dto.getEndAt());
-        Category category = categoryRepository.findById(dto.getCategoryId())
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_41));
-
         Event event = eventMapper.toEntity(dto);
-        event.setCategory(category);
+        event.setCategory(selectableCategory(dto.getCategoryId()));
         event.setStatus(EventStatus.DRAFT);
         applyDefaults(event);
-        Event saved = eventRepository.save(event);
-        EventDetailVO vo = toDetailVO(saved);
-        auditService.record(AuditAction.CREATE_EVENT, "EVENT", saved.getId(), null, vo);
+        eventValidator.validate(event);
+        EventDetailVO vo = toDetailVO(eventRepository.save(event));
+        auditService.record(AuditAction.CREATE_EVENT, "EVENT", event.getId(), null, vo);
         return vo;
     }
 
+    /** UC-17. */
     @Override
     @Transactional
     public EventDetailVO update(Long id, EventUpdateDTO dto) {
-        Event event = eventRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
+        Event event = lockOrThrow(id);
         if (event.getStatus() == EventStatus.CANCELLED || event.getStatus() == EventStatus.COMPLETED) {
-            throw new BusinessException(MsgCode.MSG_26);
+            throw new BusinessException(MsgCode.EVENT_INVALID_STATE);
+        }
+        if (registrationRepository.countByEventId(id) > 0) {
+            assertLockedFieldsUnchanged(event, dto);
+        }
+        long seatsUsed = registrationRepository.countSeatsUsed(id);
+        if (dto.getCapacity() != null && dto.getCapacity() < seatsUsed) {
+            throw new FieldValidationException("capacity",
+                    "Sức chứa không được nhỏ hơn số chỗ đã đăng ký là " + seatsUsed);
         }
 
-        long regCount = eventRepository.countRegistrations(id);
-        if (regCount > 0) {
-            if (dto.getTicketPrice() != null && !dto.getTicketPrice().equals(event.getTicketPrice())) {
-                throw new BusinessException(MsgCode.MSG_26);
-            }
-            if (dto.getFormat() != null && dto.getFormat() != event.getFormat()) {
-                throw new BusinessException(MsgCode.MSG_26);
-            }
-        }
-        if (dto.getCapacity() != null) {
-            long used = eventRepository.countSeatsUsed(id);
-            if (dto.getCapacity() < used) {
-                throw new BusinessException(MsgCode.MSG_29);
-            }
-        }
-
-        EventFormat format = dto.getFormat() != null ? dto.getFormat() : event.getFormat();
-        String location = dto.getLocation() != null ? dto.getLocation() : event.getLocation();
-        String onlineLink = dto.getOnlineLink() != null ? dto.getOnlineLink() : event.getOnlineLink();
-        Instant startAt = dto.getStartAt() != null ? dto.getStartAt() : event.getStartAt();
-        Instant endAt = dto.getEndAt() != null ? dto.getEndAt() : event.getEndAt();
-        validateScheduleAndFormat(format, location, onlineLink, startAt, endAt);
-
-        if (dto.getCategoryId() != null) {
-            Category category = categoryRepository.findById(dto.getCategoryId())
-                    .orElseThrow(() -> new NotFoundException(MsgCode.MSG_41));
-            event.setCategory(category);
+        EventDetailVO before = toDetailVO(event);
+        EventPlan planBefore = EventPlan.of(event);
+        if (dto.getCategoryId() != null && !dto.getCategoryId().equals(event.getCategory().getId())) {
+            event.setCategory(selectableCategory(dto.getCategoryId()));
         }
         eventMapper.updateEntity(dto, event);
-        return toDetailVO(eventRepository.save(event));
+        applyClearedFields(event, dto, planBefore);
+        eventValidator.validate(event);
+        Event saved = eventRepository.saveAndFlush(event);
+
+        if (!planBefore.equals(EventPlan.of(saved))) {
+            onPlanChanged(saved, planBefore);
+        }
+        waitlistPromotionService.fillFreeSeats(saved);
+        EventDetailVO after = toDetailVO(saved);
+        auditService.record(AuditAction.UPDATE_EVENT, "EVENT", id, before, after);
+        return after;
     }
 
     @Override
     @Transactional
     public EventDetailVO publish(Long id) {
-        Event event = eventRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
+        Event event = lockOrThrow(id);
         eventStateMachine.assertTransition(event.getStatus(), EventStatus.PUBLISHED);
-        assertPublishable(event);
-
+        eventValidator.validate(event);
         EventDetailVO before = toDetailVO(event);
-        Instant now = Instant.now(appClock);
         if (event.getRegisterOpenAt() == null) {
-            event.setRegisterOpenAt(now);
+            event.setRegisterOpenAt(Instant.now(appClock));
         }
         if (event.getRegisterCloseAt() == null) {
             event.setRegisterCloseAt(event.getStartAt());
         }
         event.setStatus(EventStatus.PUBLISHED);
-        Event saved = eventRepository.save(event);
-        EventDetailVO after = toDetailVO(saved);
+        EventDetailVO after = toDetailVO(eventRepository.save(event));
         auditService.record(AuditAction.PUBLISH_EVENT, "EVENT", id, before, after);
         return after;
     }
@@ -195,31 +230,67 @@ public class EventServiceImpl implements EventService {
     @Override
     @Transactional
     public EventDetailVO hide(Long id) {
-        Event event = eventRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
+        Event event = lockOrThrow(id);
         eventStateMachine.assertTransition(event.getStatus(), EventStatus.HIDDEN);
         EventDetailVO before = toDetailVO(event);
         event.setStatus(EventStatus.HIDDEN);
-        Event saved = eventRepository.save(event);
-        EventDetailVO after = toDetailVO(saved);
+        EventDetailVO after = toDetailVO(eventRepository.save(event));
         auditService.record(AuditAction.HIDE_EVENT, "EVENT", id, before, after);
         return after;
     }
 
     @Override
+    public EventCancelSummaryVO cancelSummary(Long id) {
+        eventStateMachine.assertTransition(findOrThrow(id).getStatus(), EventStatus.CANCELLED);
+        long affected = registrationRepository.countByEventAndStatuses(id, CLOSED_WHEN_CANCELLED);
+        List<Long> paidIds = REFUNDABLE.stream()
+                .flatMap(status -> registrationRepository.findByEventAndStatus(id, status).stream())
+                .filter(EventServiceImpl::isPaid).map(Registration::getId).toList();
+        long refundTotal = paidIds.isEmpty() ? 0 : receiptRepository.findByRegistrationIdIn(paidIds).stream()
+                .mapToLong(r -> r.getAmount()).sum();
+        return new EventCancelSummaryVO(paidIds.size(), refundTotal, affected - paidIds.size());
+    }
+
+    /**
+     * BR-13, UC-18.3: lượt đã thu tiền được hoàn đủ, các lượt còn lại bị hủy, kể cả lượt đã check-in.
+     */
+    @Override
     @Transactional
-    public EventDetailVO cancel(Long id, EventCancelDTO dto) {
-        Event event = eventRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
+    public EventCancelResult cancel(Long id, EventCancelDTO dto) {
+        Event event = lockOrThrow(id);
         eventStateMachine.assertTransition(event.getStatus(), EventStatus.CANCELLED);
         EventDetailVO before = toDetailVO(event);
         event.setStatus(EventStatus.CANCELLED);
-        event.setCancelReason(dto.getReason().trim());
-        eventRepository.cancelOpenRegistrations(id, dto.getReason().trim());
-        Event saved = eventRepository.save(event);
-        EventDetailVO after = toDetailVO(saved);
+        event.setCancelReason(dto.getReason());
+        eventRepository.save(event);
+
+        long refundPending = 0;
+        for (Registration reg : registrationRepository.findByEventAndStatusForUpdate(id, CLOSED_WHEN_CANCELLED)) {
+            boolean refundable = REFUNDABLE.contains(reg.getStatus()) && isPaid(reg);
+            closeForCancelledEvent(reg, refundable, dto.getReason());
+            refundPending += refundable ? 1 : 0;
+        }
+        registrationRepository.flush();
+        EventDetailVO after = toDetailVO(event);
         auditService.record(AuditAction.CANCEL_EVENT, "EVENT", id, before, after);
-        return after;
+        return new EventCancelResult(after, refundPending);
+    }
+
+    private void closeForCancelledEvent(Registration reg, boolean refundable, String reason) {
+        RegistrationSnapshot before = RegistrationSnapshot.of(reg);
+        RegistrationStatus to = refundable ? RegistrationStatus.REFUND_PENDING : RegistrationStatus.CANCELLED;
+        registrationStateMachine.assertTransition(reg.getStatus(), to);
+        reg.setStatus(to);
+        if (!refundable) {
+            reg.clearActiveSlot();
+        }
+        reg.setHoldExpiresAt(null);
+        reg.setCancelReason(reason);
+        reg.setCancelledBy(SecurityUtils.requireCurrentUserId());
+        registrationRepository.save(reg);
+        auditService.record(AuditAction.CANCEL_REGISTRATION, "REGISTRATION", reg.getId(),
+                before, RegistrationSnapshot.of(reg));
+        notificationService.eventCancelled(reg, reason, refundable);
     }
 
     @Override
@@ -228,124 +299,159 @@ public class EventServiceImpl implements EventService {
         Event source = findOrThrow(id);
         Event clone = eventMapper.cloneEntity(source);
         clone.setCategory(source.getCategory());
-        clone.setTitle(truncate("Copy of " + source.getTitle(), 200));
+        clone.setTitle(truncate("Bản sao - " + source.getTitle(), 200));
         clone.setStatus(EventStatus.DRAFT);
-        clone.setCancelReason(null);
-        clone.setCoverImage(null);
-        return toDetailVO(eventRepository.save(clone));
+        clone.setCoverImage(storageService.copyCover(source.getCoverImage()));
+        EventDetailVO vo = toDetailVO(eventRepository.save(clone));
+        auditService.record(AuditAction.CLONE_EVENT, "EVENT", clone.getId(), Map.of("sourceEventId", id), vo);
+        return vo;
     }
 
+    /** BR-18. */
     @Override
     @Transactional
     public void delete(Long id) {
-        Event event = findOrThrow(id);
+        Event event = lockOrThrow(id);
+        if (registrationRepository.countByEventId(id) > 0) {
+            throw new BusinessException(MsgCode.MSG_40);
+        }
         if (event.getStatus() != EventStatus.DRAFT) {
-            throw new BusinessException(MsgCode.MSG_26);
+            throw new BusinessException(MsgCode.EVENT_INVALID_STATE);
         }
-        if (eventRepository.countRegistrations(id) > 0) {
-            throw new BusinessException(MsgCode.MSG_27);
-        }
-        storageService.deleteIfExists(event.getCoverImage());
+        EventDetailVO before = toDetailVO(event);
         eventRepository.delete(event);
+        eventRepository.flush();
+        auditService.record(AuditAction.DELETE_EVENT, "EVENT", id, before, null);
+        storageService.deleteIfExists(event.getCoverImage());
     }
 
     @Override
     @Transactional
     public EventDetailVO uploadCover(Long id, MultipartFile file) {
-        Event event = eventRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
+        Event event = lockOrThrow(id);
         String old = event.getCoverImage();
-        String relative = storageService.storeCover(file);
-        event.setCoverImage(relative);
-        Event saved = eventRepository.save(event);
+        event.setCoverImage(storageService.storeCover(file));
+        EventDetailVO vo = toDetailVO(eventRepository.saveAndFlush(event));
         storageService.deleteIfExists(old);
-        return toDetailVO(saved);
+        return vo;
     }
 
-    private void assertPublishable(Event event) {
-        if (event.getTitle() == null || event.getTitle().isBlank()
-                || event.getCategory() == null
-                || event.getStartAt() == null
-                || event.getEndAt() == null
-                || event.getCapacity() == null
-                || event.getCapacity() <= 0) {
-            throw new BusinessException(MsgCode.MSG_28);
+    private static void assertLockedFieldsUnchanged(Event event, EventUpdateDTO dto) {
+        if (dto.getTicketPrice() != null && !dto.getTicketPrice().equals(event.getTicketPrice())) {
+            throw new FieldValidationException("ticketPrice",
+                    "Sự kiện đã có người đăng ký, không sửa được giá vé");
         }
-        validateScheduleAndFormat(event.getFormat(), event.getLocation(), event.getOnlineLink(),
-                event.getStartAt(), event.getEndAt());
-    }
-
-    private void validateScheduleAndFormat(EventFormat format, String location, String onlineLink,
-                                           Instant startAt, Instant endAt) {
-        if (startAt == null || endAt == null || !endAt.isAfter(startAt)) {
-            throw new BusinessException(MsgCode.MSG_28);
-        }
-        if (format == EventFormat.OFFLINE && (location == null || location.isBlank())) {
-            throw new BusinessException(MsgCode.MSG_28);
-        }
-        if (format == EventFormat.ONLINE && (onlineLink == null || onlineLink.isBlank())) {
-            throw new BusinessException(MsgCode.MSG_28);
+        if (dto.getFormat() != null && dto.getFormat() != event.getFormat()) {
+            throw new FieldValidationException("format",
+                    "Sự kiện đã có người đăng ký, không sửa được hình thức");
         }
     }
 
-    private void applyDefaults(Event event) {
-        if (event.getHoldHours() == null) {
-            event.setHoldHours(48);
+    /** Các trường được phép rỗng: client gửi null tường minh nghĩa là xóa giá trị. */
+    private static void applyClearedFields(Event event, EventUpdateDTO dto, EventPlan before) {
+        if (dto.isProvided("description")) {
+            event.setDescription(dto.getDescription());
         }
-        if (event.getWaitlistEnabled() == null) {
-            event.setWaitlistEnabled(true);
+        if (dto.isProvided("location")) {
+            event.setLocation(dto.getLocation());
         }
-        if (event.getReminderEnabled() == null) {
-            event.setReminderEnabled(true);
+        if (dto.isProvided("onlineLink")) {
+            event.setOnlineLink(dto.getOnlineLink());
         }
-        if (event.getReminderHours1() == null) {
-            event.setReminderHours1(24);
+        if (dto.isProvided("reminderHours2")) {
+            event.setReminderHours2(dto.getReminderHours2());
         }
-        if (event.getSelfCancelEnabled() == null) {
-            event.setSelfCancelEnabled(true);
+        if (dto.isProvided("registerOpenAt")) {
+            event.setRegisterOpenAt(dto.getRegisterOpenAt());
         }
-        if (event.getSelfCancelBeforeHours() == null) {
-            event.setSelfCancelBeforeHours(0);
-        }
-        if (event.getCheckinOpenMinutes() == null) {
-            event.setCheckinOpenMinutes(60);
-        }
-        if (event.getFeedbackEnabled() == null) {
-            event.setFeedbackEnabled(true);
-        }
-        if (event.getNoshowPenaltyEnabled() == null) {
-            event.setNoshowPenaltyEnabled(true);
-        }
-        if (event.getTicketPrice() == null) {
-            event.setTicketPrice(0L);
+        if (dto.isProvided("registerCloseAt")) {
+            event.setRegisterCloseAt(dto.getRegisterCloseAt());
+        } else if (event.getRegisterCloseAt() != null && event.getRegisterCloseAt().equals(before.startAt())) {
+            // Hạn đăng ký đang theo mặc định "= giờ bắt đầu" thì dời theo giờ bắt đầu mới.
+            event.setRegisterCloseAt(event.getStartAt());
         }
     }
 
-    private EventListVO toListVO(Event event) {
-        return eventMapper.toListVO(event, eventRepository.countSeatsUsed(event.getId()));
+    /** Đổi giờ hoặc địa điểm: báo cho người đã đăng ký (EM-09) và giữ hạn thanh toán không quá giờ bắt đầu (BR-05). */
+    private void onPlanChanged(Event event, EventPlan before) {
+        Instant now = Instant.now(appClock);
+        for (Registration reg : registrationRepository
+                .findByEventAndStatusForUpdate(event.getId(), OPEN_REGISTRATIONS)) {
+            if (reg.getHoldExpiresAt() != null && reg.getHoldExpiresAt().isAfter(event.getStartAt())) {
+                reg.setHoldExpiresAt(event.getStartAt());
+                registrationRepository.save(reg);
+            }
+            notificationService.eventChanged(reg, before, now);
+        }
+    }
+
+    private static void applyDefaults(Event event) {
+        event.setHoldHours(Objects.requireNonNullElse(event.getHoldHours(), 48));
+        event.setWaitlistEnabled(Objects.requireNonNullElse(event.getWaitlistEnabled(), true));
+        event.setReminderEnabled(Objects.requireNonNullElse(event.getReminderEnabled(), true));
+        event.setReminderHours1(Objects.requireNonNullElse(event.getReminderHours1(), 24));
+        event.setSelfCancelEnabled(Objects.requireNonNullElse(event.getSelfCancelEnabled(), true));
+        event.setSelfCancelBeforeHours(Objects.requireNonNullElse(event.getSelfCancelBeforeHours(), 0));
+        event.setCheckinOpenMinutes(Objects.requireNonNullElse(event.getCheckinOpenMinutes(), 60));
+        event.setFeedbackEnabled(Objects.requireNonNullElse(event.getFeedbackEnabled(), true));
+        event.setNoshowPenaltyEnabled(
+                Objects.requireNonNullElse(event.getNoshowPenaltyEnabled(), event.getTicketPrice() == 0));
+    }
+
+    /** UC-20: danh mục đang ẩn không chọn được cho sự kiện mới. */
+    private Category selectableCategory(Long categoryId) {
+        Category category = categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new FieldValidationException("categoryId", "Danh mục không tồn tại"));
+        if (!Boolean.TRUE.equals(category.getIsVisible())) {
+            throw new FieldValidationException("categoryId", "Danh mục đang ẩn, không chọn được");
+        }
+        return category;
+    }
+
+    private List<EventListVO> toListVOs(List<Event> events) {
+        if (events.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Long> seats = registrationRepository
+                .countByEvents(events.stream().map(Event::getId).toList(), RegistrationStatus.SEAT_HOLDING).stream()
+                .collect(Collectors.toMap(RegistrationRepository.EventCount::getEventId,
+                        RegistrationRepository.EventCount::getTotal));
+        return events.stream().map(e -> eventMapper.toListVO(e, seats.getOrDefault(e.getId(), 0L))).toList();
     }
 
     private EventDetailVO toDetailVO(Event event) {
-        return eventMapper.toDetailVO(event, eventRepository.countSeatsUsed(event.getId()));
+        return eventMapper.toDetailVO(event, registrationRepository.countSeatsUsed(event.getId())).toBuilder()
+                .hasRegistrations(registrationRepository.countByEventId(event.getId()) > 0)
+                .registrationOpen(RegistrationWindow.isOpen(event, Instant.now(appClock)))
+                .build();
+    }
+
+    private Event findVisible(Long id) {
+        Event event = findOrThrow(id);
+        boolean adminOnly = ADMIN_ONLY_STATUSES.contains(event.getStatus()) || event.getUnlisted();
+        if (adminOnly && !isAdmin()) {
+            throw new NotFoundException(MsgCode.EVENT_NOT_FOUND);
+        }
+        return event;
     }
 
     private Event findOrThrow(Long id) {
-        return eventRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException(MsgCode.MSG_07));
+        return eventRepository.findById(id).orElseThrow(() -> new NotFoundException(MsgCode.EVENT_NOT_FOUND));
     }
 
-    private PageRequest pageRequest(EventQueryDTO query, int defaultSize) {
-        int size = query.getSize() > 0 ? Math.min(query.getSize(), 100) : defaultSize;
-        int page = Math.max(query.getPage(), 0);
-        return PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "startAt"));
+    private Event lockOrThrow(Long id) {
+        return eventRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NotFoundException(MsgCode.EVENT_NOT_FOUND));
     }
 
-    private boolean isAdmin() {
+    private static boolean isPaid(Registration reg) {
+        return reg.getAmountDue() > 0;
+    }
+
+    private static boolean isAdmin() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !(auth.getPrincipal() instanceof EventHubPrincipal principal)) {
-            return false;
-        }
-        return principal.getRole() == UserRole.ADMIN;
+        return auth != null && auth.getPrincipal() instanceof EventHubPrincipal principal
+                && principal.getRole() == UserRole.ADMIN;
     }
 
     private static String truncate(String value, int max) {
